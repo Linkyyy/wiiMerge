@@ -7,14 +7,14 @@
     <title>wiiMerge — 看清每一处差异，放心合并</title>
     <meta
       name="description"
-      content="wiiMerge 是免费的 Windows 桌面差分工具。比较文件夹、文本、Excel 和 ZIP / WAR / JAR，设置匹配规则，双向合并，并导出完整 HTML、Excel 报告。所有比较在本地完成。"
+      content="wiiMerge 是免费的 Windows 桌面差分工具。支持同时比较 2 至 4 个文件或文件夹，查看文本、Excel 和 ZIP / WAR / JAR 差分，并导出 HTML 或 Excel 报告。所有比较在本地完成。"
     />
     <meta property="og:type" content="website" />
     <meta property="og:locale" content="zh_CN" />
     <meta property="og:title" content="wiiMerge — 看清每一处差异，放心合并" />
     <meta
       property="og:description"
-      content="文件夹、文本、Excel、归档，一处完成比较、定位与合并。免费开源，Windows 优先。"
+      content="同时比较 2 至 4 个文件或文件夹，查看各版本的差异。免费开源，Windows 优先。"
     />
     {{SOCIAL_META}}
     <link rel="icon" type="image/svg+xml" href="assets/mark.svg" />
@@ -62,7 +62,7 @@
         <div class="hero-copy">
           <a class="release-pill" href="#release-notes"
             ><span class="live-dot"></span>v{{VERSION}} 已发布
-            <span class="pill-divider"></span>紧凑工作区 · 双击查看<svg
+            <span class="pill-divider"></span>支持三路、四路差分<svg
               class="icon"
             >
               <use href="assets/icons.svg#arrow" /></svg
@@ -71,8 +71,8 @@
             看清每一处差异，<br /><span class="accent-word">放心合并。</span>
           </h1>
           <p class="hero-description">
-            从一行文本，到整个项目。比较文件夹、Excel
-            和归档，沿着差异快速定位，再把结果交付为一份完整报告。
+            一次比较 2 至 4 个文件或文件夹。查看各版本的文本、Excel
+            或归档差异，并导出一份完整报告。
           </p>
           <div class="hero-actions">
             <a class="button button-primary" href="#download"
@@ -322,16 +322,24 @@
           <div class="section-heading centered">
             <span class="eyebrow">真正的桌面工作区</span>
             <h2 id="workspace-title">少一点寻找，<span>多一点确定。</span></h2>
-            <p>
-              先看一览，再进入细节。单条图形导航，把差异的位置直接呈现在眼前。
-            </p>
+            <p>在差分树查看各版本有哪些文件，双击条目展开并排明细。</p>
           </div>
           <div class="workspace-tabs" role="tablist" aria-label="界面预览类型">
             <button
               role="tab"
-              id="tab-tree"
+              id="tab-multi"
               aria-controls="workspace-panel"
               aria-selected="true"
+              data-screen="multi"
+            >
+              <svg class="icon"><use href="assets/icons.svg#grid" /></svg
+              >多路差分</button
+            ><button
+              role="tab"
+              id="tab-tree"
+              aria-controls="workspace-panel"
+              aria-selected="false"
+              tabindex="-1"
               data-screen="tree"
             >
               <svg class="icon"><use href="assets/icons.svg#folder" /></svg
@@ -361,15 +369,15 @@
           <figure
             id="workspace-panel"
             role="tabpanel"
-            aria-labelledby="tab-tree"
+            aria-labelledby="tab-multi"
             class="workspace-figure"
           >
             <div class="screenshot-frame">
               <button id="open-screenshot" aria-label="放大查看桌面界面">
                 <img
                   id="workspace-image"
-                  src="assets/workspace-tree.png"
-                  alt="wiiMerge 树形差分一览，展开差异目录并隐藏一致项"
+                  src="assets/workspace-multi.png"
+                  alt="wiiMerge 四路对齐并排比较四份配置文件，显示各自的行号"
                   width="1440"
                   height="940"
                   loading="lazy"
@@ -381,7 +389,7 @@
             </div>
             <figcaption>
               <span id="workspace-caption"
-                >展开所有差异，保留完整目录路径，也能隐藏一致项。</span
+                >四个版本共享行对齐，各自保留原始行号。条纹表示此版本缺少对应行。</span
               ><span>实际桌面界面 · v{{VERSION}}</span>
             </figcaption>
           </figure>
@@ -409,28 +417,20 @@
         <div class="steps-grid">
           <article>
             <span class="step-number">01</span>
-            <h3>拖入左右两侧</h3>
+            <h3>选好要比较的版本</h3>
             <p>
-              一次拖入两个文件或文件夹，分别作为左、右版本。文本也可以直接粘贴。
+              文件和文件夹比较默认两路。在「比较数量」切换到三路或四路，也可以一次拖入对应数量的同类路径。
             </p>
             <div class="step-pair">
-              <span
-                >A
-                <svg class="icon"><use href="assets/icons.svg#folder" /></svg
-                >原始版本</span
-              ><svg class="icon"><use href="assets/icons.svg#arrow" /></svg
-              ><span
-                >B
-                <svg class="icon"><use href="assets/icons.svg#folder" /></svg
-                >对比版本</span
-              >
+              <span>2 路（默认）</span><span>3 路</span><span>4 路</span>
             </div>
           </article>
           <article>
             <span class="step-number">02</span>
             <h3>沿着差异，快速定位</h3>
             <p>
-              展开差异目录，点击位置图跳转。用红、绿、橙三种颜色，区分两侧独有和内容修改。
+              展开差异目录，查看每项在哪些版本存在。打开文件即可并排查看，按 F7
+              跳到下一处差异。
             </p>
             <div class="shortcut-note">
               <kbd>F7</kbd><span>下一处差分</span><kbd>Shift</kbd><span>+</span
@@ -441,8 +441,8 @@
             <span class="step-number">03</span>
             <h3>采用内容，导出结果</h3>
             <p>
-              选择使用左边或右边，核对后再保存。需要分享时，导出 HTML 或 Excel
-              完整报告。
+              双路模式可采用左侧或右侧内容，核对后保存。HTML 和 Excel
+              报告会收录所选版本的差分。
             </p>
             <div class="shortcut-note">
               <kbd>Alt</kbd><span>+</span><kbd>→</kbd><span>使用左边</span
@@ -556,9 +556,9 @@
             </ol>
           </div>
           <div id="release-notes" class="release-notes">
-            <b>v{{VERSION}} 本次更新</b><span>两行紧凑工作区</span
-            ><span>图标工具栏</span><span>右键合并与菜单</span
-            ><span>双击查看差分</span
+            <b>v{{VERSION}} 本次更新</b><span>三路、四路比较</span
+            ><span>缺失版本标记</span><span>并排差分</span
+            ><span>多路比较报告</span
             ><a
               href="{{REPOSITORY}}/commits/main"
               target="_blank"
@@ -599,6 +599,12 @@
             <p>
               免费，源代码以 MIT 许可证公开。你可以在 GitHub
               查看代码、问题记录和构建过程。
+            </p>
+          </details>
+          <details>
+            <summary>可以同时比较几个文件或文件夹？<span>+</span></summary>
+            <p>
+              默认两路，可选择三路或四路。多路比较支持查看和导出各版本的差异。编辑和合并使用双路模式。
             </p>
           </details>
           <details>

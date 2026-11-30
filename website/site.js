@@ -122,6 +122,13 @@ document.querySelectorAll("[data-jump]").forEach((button) =>
 drawDemo();
 
 const screens = {
+  multi: {
+    src: "assets/workspace-multi.png",
+    width: 1440,
+    height: 940,
+    alt: "wiiMerge 四路对齐并排比较四份配置文件，显示各自的行号",
+    caption: "四个版本共享行对齐，各自保留原始行号。条纹表示此版本缺少对应行。",
+  },
   tree: {
     src: "assets/workspace-tree.png",
     width: 1440,

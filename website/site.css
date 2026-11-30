@@ -1113,10 +1113,6 @@ h1 {
   margin-top: 24px;
   color: #a7b1c4;
 }
-.step-pair > .icon {
-  width: 13px;
-  height: 13px;
-}
 .step-pair > span {
   display: flex;
   align-items: center;
@@ -1127,10 +1123,6 @@ h1 {
   padding: 8px 9px;
   font-size: 10px;
   color: #93a0b8;
-}
-.step-pair > span > .icon {
-  width: 13px;
-  height: 13px;
 }
 .shortcut-note {
   display: flex;
@@ -2218,6 +2210,8 @@ body.dialog-open {
     line-height: 1.85;
   }
   .workspace-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 2px;
     margin-bottom: 20px;
     padding: 4px;

@@ -82,7 +82,7 @@ for (const [key, value] of Object.entries(values))
 html = html.replace(
   "{{SOCIAL_META}}",
   origin
-    ? `<link rel="canonical" href="${escaped(origin)}/" /><meta property="og:url" content="${escaped(origin)}/" /><meta property="og:image" content="${escaped(origin)}/${replacements.get("assets/workspace-text.png")}" />`
+    ? `<link rel="canonical" href="${escaped(origin)}/" /><meta property="og:url" content="${escaped(origin)}/" /><meta property="og:image" content="${escaped(origin)}/${replacements.get("assets/workspace-multi.png")}" />`
     : "",
 );
 html = replaceAssets(html);

@@ -77,6 +77,15 @@ try {
   await page.goto(origin, { waitUntil: "networkidle" });
   await expect(page).toHaveTitle(/wiiMerge/);
   await expect(page.locator("h1")).toContainText("看清每一处差异");
+  await expect(
+    page.getByRole("tab", { name: "多路差分", exact: true }),
+  ).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator("#workspace-image")).toHaveAttribute(
+    "src",
+    /workspace-multi\.[a-f\d]+\.png/,
+  );
+  await page.locator("#workspace-image").scrollIntoViewIfNeeded();
+  await page.locator("#workspace-image").evaluate((image) => image.decode());
   assert.equal(await page.locator(".demo-line.is-different").count(), 3);
   await page.getByRole("button", { name: "使用左边 →", exact: true }).click();
   await expect(page.locator("#demo-status")).toContainText("已采用左侧");
