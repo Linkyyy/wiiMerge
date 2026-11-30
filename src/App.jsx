@@ -42,6 +42,7 @@ import {
 } from "lucide-react";
 import { diffChars } from "diff";
 import { DEFAULT_RULES } from "../core/defaults.mjs";
+import { MISSING_LABEL, VERSION_LABELS } from "../core/inputs.mjs";
 
 import Titlebar from "./Titlebar.jsx";
 import { ToolButton, ToolbarSlot } from "./WorkspaceControls.jsx";
@@ -55,6 +56,7 @@ const LABELS = {
   changed: "有差异",
   added: "仅右侧",
   removed: "仅左侧",
+  missing: MISSING_LABEL,
   equal: "一致",
   error: "未能比较",
 };
@@ -107,7 +109,8 @@ function bytes(value) {
 
 export default function App() {
   const [mode, setMode] = useState("files");
-  const [paths, setPaths] = useState({ left: "", right: "" });
+  const [inputCount, setInputCount] = useState(2);
+  const [paths, setPaths] = useState({ files: [], folders: [] });
   const [texts, setTexts] = useState({ left: "", right: "" });
   const [rules, setRules] = useState(structuredClone(DEFAULT_RULES));
   const [rulesOpen, setRulesOpen] = useState(false);
@@ -122,14 +125,17 @@ export default function App() {
     [toast, setToast] = useState(""),
     [exportOpen, setExportOpen] = useState(false);
   const [editText, setEditText] = useState(true);
+  const selectedPaths = VERSION_LABELS.slice(0, inputCount).map(
+    (_, i) => paths[mode]?.[i] ?? "",
+  );
+  const currentInput = mode === "text" ? texts : { paths: selectedPaths };
   const currentSignature = JSON.stringify({
     mode,
-    input: mode === "text" ? texts : paths,
+    input: currentInput,
     rules,
   });
   const stale = !!report && currentSignature !== signature;
-  const currentInput = mode === "text" ? texts : paths;
-  const canCompare = mode === "text" || (!!paths.left && !!paths.right);
+  const canCompare = mode === "text" || selectedPaths.every(Boolean);
 
   useEffect(() => {
     if (api) {
@@ -160,7 +166,7 @@ export default function App() {
         "",
       ),
     );
-  const choose = async (side) => {
+  const choose = async (index) => {
     if (!api) {
       setError("请在桌面应用中选择本地文件。开发启动命令：npm run dev");
       return;
@@ -169,30 +175,44 @@ export default function App() {
       const result = await api.choosePath(
         mode === "folders" ? "folder" : "file",
       );
-      if (result) setPaths((p) => ({ ...p, [side]: result }));
+      if (result) {
+        setPaths((previous) => {
+          const next = [...previous[mode]];
+          next[index] = result;
+          return { ...previous, [mode]: next };
+        });
+        setError("");
+      }
     } catch (e) {
       notifyError(e);
     }
   };
-  const drop = async (event, side) => {
+  const drop = async (event, index) => {
     event.preventDefault();
     if (!api || busy) return;
     const files = [...event.dataTransfer.files];
     if (!files.length) return;
     try {
-      if (files.length > 2) throw new Error("一次最多拖入两个文件或文件夹");
+      if (files.length > VERSION_LABELS.length)
+        throw new Error("一次最多拖入四个文件或文件夹");
       const selected = api.droppedPaths
         ? await api.droppedPaths(files)
-        : [await api.droppedPath(files[0])];
-      if (selected.length === 2) {
-        if (selected[0].kind !== selected[1].kind)
-          throw new Error("左右两侧请选择同类路径");
-        setMode(selected[0].kind === "folder" ? "folders" : "files");
-        setPaths({ left: selected[0].path, right: selected[1].path });
-      } else {
-        setMode(selected[0].kind === "folder" ? "folders" : "files");
-        setPaths((p) => ({ ...p, [side]: selected[0].path }));
-      }
+        : await Promise.all(files.map((file) => api.droppedPath(file)));
+      const kind = selected[0].kind;
+      if (selected.some((entry) => entry.kind !== kind))
+        throw new Error("请一次拖入同类路径");
+      const nextMode = kind === "folder" ? "folders" : "files";
+      const start = selected.length === 1 ? index : 0;
+      setMode(nextMode);
+      setInputCount((count) => Math.max(count, selected.length));
+      setPaths((previous) => {
+        const next = [...previous[nextMode]];
+        selected.forEach((entry, i) => {
+          next[start + i] = entry.path;
+        });
+        return { ...previous, [nextMode]: next };
+      });
+      setError("");
     } catch (e) {
       notifyError(e);
     }
@@ -246,7 +266,11 @@ export default function App() {
   }, [run]);
   const swap = () => {
     if (mode === "text") setTexts((p) => ({ left: p.right, right: p.left }));
-    else setPaths((p) => ({ left: p.right, right: p.left }));
+    else
+      setPaths((p) => {
+        const [left, right, ...rest] = p[mode];
+        return { ...p, [mode]: [right, left, ...rest] };
+      });
   };
   const exportReport = async (format) => {
     setExportOpen(false);
@@ -280,7 +304,7 @@ export default function App() {
       className={`app-shell ${report ? "has-results" : ""}`}
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
-        if (!e.defaultPrevented) drop(e, "left");
+        if (!e.defaultPrevented) drop(e, 0);
       }}
     >
       <Titlebar>
@@ -332,10 +356,26 @@ export default function App() {
                 </button>
               ))}
             </div>
-            <div className="keyboard-hint">
-              <kbd>Ctrl</kbd>
-              <span>+</span>
-              <kbd>Enter</kbd> 开始比较
+            <div className="mode-controls">
+              {mode !== "text" && (
+                <label className="input-count">
+                  比较数量
+                  <select
+                    value={inputCount}
+                    disabled={busy || exporting}
+                    onChange={(e) => setInputCount(Number(e.target.value))}
+                  >
+                    <option value={2}>2 路</option>
+                    <option value={3}>3 路</option>
+                    <option value={4}>4 路</option>
+                  </select>
+                </label>
+              )}
+              <div className="keyboard-hint">
+                <kbd>Ctrl</kbd>
+                <span>+</span>
+                <kbd>Enter</kbd> 开始比较
+              </div>
             </div>
           </div>
           <div
@@ -400,10 +440,12 @@ export default function App() {
                 )}
               </>
             ) : (
-              <div className="path-inputs">
-                {["left", "right"].map((side, i) => (
-                  <React.Fragment key={side}>
-                    {i === 1 && (
+              <div
+                className={`path-inputs ${inputCount > 2 ? "multi-path-inputs" : ""}`}
+              >
+                {selectedPaths.map((filename, i) => (
+                  <React.Fragment key={VERSION_LABELS[i]}>
+                    {inputCount === 2 && i === 1 && (
                       <IconButton
                         icon={ArrowLeftRight}
                         title="交换左右输入"
@@ -414,28 +456,39 @@ export default function App() {
                     <div
                       className="path-card"
                       onDragOver={(e) => e.preventDefault()}
-                      onDrop={(e) => drop(e, side)}
+                      onDrop={(e) => drop(e, i)}
                     >
                       <div className="path-label">
-                        <span className={`side-tag ${side}`}>
-                          {i === 0 ? "A" : "B"}
+                        {inputCount > 2 && "版本"}
+                        <span
+                          className="side-tag"
+                          data-version={VERSION_LABELS[i]}
+                        >
+                          {VERSION_LABELS[i]}
                         </span>
-                        {i === 0 ? "左侧 · 原始版本" : "右侧 · 对比版本"}
+                        {inputCount === 2 &&
+                          (i === 0 ? "左侧 · 原始版本" : "右侧 · 对比版本")}
                       </div>
                       <div className="path-field">
                         <FolderOpen size={18} />
                         <input
-                          aria-label={i === 0 ? "左侧路径" : "右侧路径"}
+                          aria-label={
+                            inputCount > 2
+                              ? `版本 ${VERSION_LABELS[i]} 路径`
+                              : i === 0
+                                ? "左侧路径"
+                                : "右侧路径"
+                          }
                           readOnly
-                          title={paths[side]}
-                          value={paths[side]}
+                          title={filename}
+                          value={filename}
                           placeholder={`选择或拖入${mode === "folders" ? "文件夹" : "文件、ZIP / WAR / JAR"}…`}
-                          onClick={() => !busy && choose(side)}
+                          onClick={() => !busy && choose(i)}
                         />
                         <button
                           className="browse-button"
                           disabled={busy}
-                          onClick={() => choose(side)}
+                          onClick={() => choose(i)}
                         >
                           选择{mode === "folders" ? "文件夹" : "文件"}
                         </button>
@@ -547,7 +600,7 @@ export default function App() {
                   ) : (
                     <>
                       <CheckCheck size={14} />
-                      {report.summary.error
+                      {(report.objectSummary || report.summary).error
                         ? "比较完成，部分条目未能读取"
                         : "比较完成"}
                       <span>· {(report.durationMs / 1000).toFixed(2)} 秒</span>
@@ -598,8 +651,12 @@ export default function App() {
             <div className="summary-strip">
               {[
                 { key: "changed", icon: ArrowLeftRight },
-                { key: "added", icon: Plus },
-                { key: "removed", icon: Minus },
+                ...(report.paths
+                  ? [{ key: "missing", icon: Minus }]
+                  : [
+                      { key: "added", icon: Plus },
+                      { key: "removed", icon: Minus },
+                    ]),
                 { key: "equal", icon: Check },
                 ...((report.objectSummary || report.summary).error
                   ? [{ key: "error", icon: CircleAlert }]
@@ -647,6 +704,7 @@ export default function App() {
         ) : (
           <EmptyState
             mode={mode}
+            inputCount={inputCount}
             onSample={() => {
               setMode("text");
               setTexts({ left: SAMPLE_LEFT, right: SAMPLE_RIGHT });
@@ -690,7 +748,7 @@ export default function App() {
   );
 }
 
-function EmptyState({ mode, onSample }) {
+function EmptyState({ mode, inputCount, onSample }) {
   return (
     <section className="empty-state">
       <div className="empty-pattern">
@@ -714,7 +772,7 @@ function EmptyState({ mode, onSample }) {
       <p>
         {mode === "text"
           ? "在上方粘贴两段文本，开始你的第一次比较。"
-          : `选择左右两侧的${mode === "folders" ? "文件夹" : "文件"}，每一处变化都会清晰呈现。`}
+          : `选择或拖入 ${inputCount} 个${mode === "folders" ? "文件夹" : "文件"}开始比较。`}
       </p>
       <button className="text-button sample-link" onClick={onSample}>
         用一段示例体验文本比较

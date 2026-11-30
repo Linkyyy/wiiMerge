@@ -30,6 +30,8 @@ import {
 import Titlebar from "./Titlebar.jsx";
 import FolderOverview from "./FolderOverview.jsx";
 import { Detail, CharacterDiff } from "./App.jsx";
+import VersionDetail from "./VersionDetail.jsx";
+import { VERSION_LABELS } from "../core/inputs.mjs";
 import { adoptHunk, textModel } from "../core/hunks.mjs";
 import { textNavigation } from "../core/navigation.mjs";
 import DiffMap from "./DiffMap.jsx";
@@ -92,6 +94,7 @@ export default function DiffWindow() {
   }, []);
   const tab = tabs.find((t) => t.id === active) || tabs[0];
   const item = report?.items.find((i) => i.key === tab.itemKey);
+  const multiple = !!report?.paths;
   const mixedExcel =
     item?.type === "excel" &&
     item.leftPath &&
@@ -114,7 +117,12 @@ export default function DiffWindow() {
     );
     setActive(id);
     setError("");
-    if (i.type === "text" && !i.error && !docsRef.current[i.key]) {
+    if (
+      !i.versions &&
+      i.type === "text" &&
+      !i.error &&
+      !docsRef.current[i.key]
+    ) {
       try {
         const d = await api.openDocument(reportId, i.key);
         setDocs((ds) => ({ ...ds, [i.key]: d }));
@@ -215,7 +223,11 @@ export default function DiffWindow() {
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "w") {
         e.preventDefault();
         closeTab();
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") {
+      } else if (
+        !multiple &&
+        (e.ctrlKey || e.metaKey) &&
+        e.key.toLowerCase() === "b"
+      ) {
         e.preventDefault();
         setShowNavigation((v) => !v);
       } else if (e.key === "F1") {
@@ -225,7 +237,7 @@ export default function DiffWindow() {
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [tabs, active]);
+  }, [tabs, active, multiple]);
   if (!report)
     return (
       <div className="diff-window">
@@ -261,17 +273,21 @@ export default function DiffWindow() {
               action: () => exportAll("xlsx"),
             },
             { separator: true },
-            {
-              label: "显示差分导航",
-              checked: showNavigation,
-              shortcut: "Ctrl+B",
-              action: () => setShowNavigation((v) => !v),
-            },
-            {
-              label: "显示文字导航",
-              checked: showTextNavigation,
-              action: () => setShowTextNavigation((v) => !v),
-            },
+            ...(!multiple
+              ? [
+                  {
+                    label: "显示差分导航",
+                    checked: showNavigation,
+                    shortcut: "Ctrl+B",
+                    action: () => setShowNavigation((v) => !v),
+                  },
+                  {
+                    label: "显示文字导航",
+                    checked: showTextNavigation,
+                    action: () => setShowTextNavigation((v) => !v),
+                  },
+                ]
+              : []),
             { label: "比较信息", icon: Info, action: () => setPanel("info") },
             {
               label: "归档提示",
@@ -402,7 +418,7 @@ export default function DiffWindow() {
       >
         <div className="workspace-active-tools" ref={setToolbarHost} />
         <div className="workspace-common-tools">
-          {item && item.type !== "text" && (
+          {!multiple && item && item.type !== "text" && (
             <>
               <ToolButton
                 icon={ArrowRight}
@@ -428,15 +444,17 @@ export default function DiffWindow() {
               />
             </>
           )}
-          {tab.type === "file" && ["text", "excel"].includes(item?.type) && (
-            <ToolButton
-              icon={showNavigation ? PanelLeftClose : PanelLeftOpen}
-              label={showNavigation ? "隐藏差分导航" : "显示差分导航"}
-              shortcut="Ctrl+B"
-              active={showNavigation}
-              onClick={() => setShowNavigation((v) => !v)}
-            />
-          )}
+          {!multiple &&
+            tab.type === "file" &&
+            ["text", "excel"].includes(item?.type) && (
+              <ToolButton
+                icon={showNavigation ? PanelLeftClose : PanelLeftOpen}
+                label={showNavigation ? "隐藏差分导航" : "显示差分导航"}
+                shortcut="Ctrl+B"
+                active={showNavigation}
+                onClick={() => setShowNavigation((v) => !v)}
+              />
+            )}
           <ActionMenu
             icon={Download}
             label="导出报告"
@@ -506,14 +524,31 @@ export default function DiffWindow() {
           {panel === "info" ? (
             <>
               <dl>
-                <dt>左侧</dt>
-                <dd>{report.leftLabel}</dd>
-                <dt>右侧</dt>
-                <dd>{report.rightLabel}</dd>
-                <dt>当前左侧文件</dt>
-                <dd>{item?.leftPath || "—"}</dd>
-                <dt>当前右侧文件</dt>
-                <dd>{item?.rightPath || "—"}</dd>
+                {multiple ? (
+                  report.paths.map((filename, i) => (
+                    <React.Fragment key={VERSION_LABELS[i]}>
+                      <dt>版本 {VERSION_LABELS[i]}</dt>
+                      <dd>{filename}</dd>
+                      {item && (
+                        <>
+                          <dt>当前文件</dt>
+                          <dd>{item.versions[i]?.path ?? "不存在"}</dd>
+                        </>
+                      )}
+                    </React.Fragment>
+                  ))
+                ) : (
+                  <>
+                    <dt>左侧</dt>
+                    <dd>{report.leftLabel}</dd>
+                    <dt>右侧</dt>
+                    <dd>{report.rightLabel}</dd>
+                    <dt>当前左侧文件</dt>
+                    <dd>{item?.leftPath || "—"}</dd>
+                    <dt>当前右侧文件</dt>
+                    <dd>{item?.rightPath || "—"}</dd>
+                  </>
+                )}
                 <dt>比较对象</dt>
                 <dd>
                   {(report.objectSummary || report.summary).total} 项 · 错误{" "}
@@ -524,7 +559,11 @@ export default function DiffWindow() {
                 <summary>比较规则</summary>
                 <pre>{JSON.stringify(report.rules, null, 2)}</pre>
               </details>
-              <p>保存会检查外部修改并保留备份；归档内容通过另存为保存。</p>
+              {multiple ? (
+                <p>多路比较支持查看和导出差分。</p>
+              ) : (
+                <p>保存会检查外部修改并保留备份；归档内容通过另存为保存。</p>
+              )}
             </>
           ) : panel === "warnings" ? (
             <>
@@ -535,14 +574,18 @@ export default function DiffWindow() {
             <dl className="shortcut-list">
               <dt>F7 / Shift+F7</dt>
               <dd>下一处 / 上一处差异</dd>
-              <dt>Alt+→ / Alt+←</dt>
-              <dd>使用左边 / 使用右边</dd>
-              <dt>Ctrl+S</dt>
-              <dd>保存当前选中侧</dd>
-              <dt>Ctrl+Shift+S</dt>
-              <dd>当前侧另存为</dd>
-              <dt>Ctrl+B</dt>
-              <dd>显示 / 隐藏差分导航</dd>
+              {!multiple && (
+                <>
+                  <dt>Alt+→ / Alt+←</dt>
+                  <dd>使用左边 / 使用右边</dd>
+                  <dt>Ctrl+S</dt>
+                  <dd>保存当前选中侧</dd>
+                  <dt>Ctrl+Shift+S</dt>
+                  <dd>当前侧另存为</dd>
+                  <dt>Ctrl+B</dt>
+                  <dd>显示 / 隐藏差分导航</dd>
+                </>
+              )}
               <dt>Ctrl+Tab</dt>
               <dd>下一个标签（加 Shift 反向）</dd>
               <dt>Ctrl+W</dt>
@@ -599,16 +642,23 @@ export default function DiffWindow() {
         ) : (
           <div className="readonly-document">
             <div className="detail-panel">
-              {item && (
-                <Detail
-                  key={item.key}
-                  item={item}
-                  compact
-                  toolbarHost={toolbarHost}
-                  showNavigation={showNavigation}
-                  showTextNavigation={showTextNavigation}
-                />
-              )}
+              {item &&
+                (multiple ? (
+                  <VersionDetail
+                    key={item.key}
+                    item={item}
+                    toolbarHost={toolbarHost}
+                  />
+                ) : (
+                  <Detail
+                    key={item.key}
+                    item={item}
+                    compact
+                    toolbarHost={toolbarHost}
+                    showNavigation={showNavigation}
+                    showTextNavigation={showTextNavigation}
+                  />
+                ))}
             </div>
           </div>
         )}

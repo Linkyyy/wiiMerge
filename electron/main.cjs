@@ -11,7 +11,7 @@ const path = require("node:path");
 const fs = require("node:fs/promises");
 const { pathToFileURL } = require("node:url");
 
-let window, activeWorker, lastReport, workspace;
+let window, activeWorker, workspace;
 const windowDirty = new Map();
 const allowedPaths = new Set();
 const root = path.resolve(__dirname, "..");
@@ -63,6 +63,8 @@ async function setupIPC() {
   const { validateRules, DEFAULT_RULES } = await import("../core/rules.mjs");
   const rulesPath = path.join(app.getPath("userData"), "rules.json");
   const { Workspace } = await import("../core/workspace.mjs");
+  const { authorizedComparison } = await import("../core/io.mjs");
+  const { VERSION_LABELS } = await import("../core/inputs.mjs");
   workspace = new Workspace(execute, app.getPath("userData"), (report) => {
     for (const w of BrowserWindow.getAllWindows())
       w.webContents.send("progress", { reportUpdated: report });
@@ -78,36 +80,32 @@ async function setupIPC() {
     allowedPaths.add(filename);
     return filename;
   });
-  handle("dropped-path", async (filename) => {
+  const inspectDrop = async (filename) => {
     if (typeof filename !== "string" || !path.isAbsolute(filename))
       throw new Error("无效的拖放路径");
     const absolute = path.resolve(filename),
       stat = await fs.lstat(absolute);
     if (stat.isSymbolicLink() || (!stat.isFile() && !stat.isDirectory()))
       throw new Error("请选择普通文件或文件夹");
-    allowedPaths.add(absolute);
     return { path: absolute, kind: stat.isDirectory() ? "folder" : "file" };
+  };
+  handle("dropped-path", async (filename) => {
+    const result = await inspectDrop(filename);
+    allowedPaths.add(result.path);
+    return result;
   });
   handle("compare", async (request) => {
     if (!request || typeof request !== "object")
       throw new Error("无效的比较请求");
-    if (request.mode !== "text")
-      for (const side of ["left", "right"]) {
-        if (
-          typeof request[side] !== "string" ||
-          !allowedPaths.has(path.resolve(request[side]))
-        )
-          throw new Error("请通过选择按钮或拖放授权读取路径");
-      }
-    request.rules = validateRules(request.rules);
-    const result = await execute({ action: "compare", request });
-    lastReport = result;
-    return workspace.add(result, request);
+    const input = authorizedComparison(request, allowedPaths);
+    input.rules = validateRules(input.rules);
+    const result = await execute({ action: "compare", request: input });
+    return workspace.add(result, input);
   });
   handle("adopt-file", async ({ reportId, itemKey, from }, event) => {
-    const item = workspace
-      .session(reportId)
-      .report.items.find((i) => i.key === itemKey);
+    const { report } = workspace.session(reportId);
+    if (report.paths) throw new Error("多路比较仅支持查看和导出差分");
+    const item = report.items.find((i) => i.key === itemKey);
     if (!item) throw new Error("条目不存在");
     const to = from === "left" ? "右侧" : "左侧";
     if (
@@ -142,20 +140,14 @@ async function setupIPC() {
     return workspace.save(id, side, target);
   });
   handle("dropped-paths", async (paths) => {
-    if (!Array.isArray(paths) || paths.length < 1 || paths.length > 2)
-      throw new Error("一次拖入一个或两个路径");
-    const results = [];
-    for (const filename of paths) {
-      const absolute = path.resolve(filename),
-        stat = await fs.lstat(absolute);
-      if (stat.isSymbolicLink() || (!stat.isFile() && !stat.isDirectory()))
-        throw new Error("请选择普通文件或文件夹");
-      allowedPaths.add(absolute);
-      results.push({
-        path: absolute,
-        kind: stat.isDirectory() ? "folder" : "file",
-      });
-    }
+    if (
+      !Array.isArray(paths) ||
+      paths.length < 1 ||
+      paths.length > VERSION_LABELS.length
+    )
+      throw new Error("一次最多拖入四个文件或文件夹");
+    const results = await Promise.all(paths.map(inspectDrop));
+    for (const result of results) allowedPaths.add(result.path);
     return results;
   });
   handle("window-action", (action, event) => {

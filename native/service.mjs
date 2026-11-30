@@ -6,6 +6,7 @@ import { Worker } from "node:worker_threads";
 import { pathToFileURL } from "node:url";
 import { validateRules, DEFAULT_RULES } from "../core/rules.mjs";
 import { Workspace } from "../core/workspace.mjs";
+import { authorizedComparison } from "../core/io.mjs";
 
 const json = (response, status, value) => {
   response.writeHead(status, {
@@ -34,7 +35,6 @@ export async function createService({
     listeners = new Set();
   const rulesPath = path.join(dataDir, "rules.json");
   let activeWorker,
-    lastReport,
     origin,
     stopping = false;
 
@@ -155,18 +155,13 @@ export async function createService({
             break;
           }
           case "/api/compare": {
-            if (!["text", "files", "folders"].includes(input.mode))
-              throw new Error("无效的比较模式");
-            if (input.mode !== "text")
-              for (const side of ["left", "right"])
-                if (
-                  typeof input[side] !== "string" ||
-                  !allowedPaths.has(path.resolve(input[side]))
-                )
-                  throw new Error("请通过选择按钮或拖放授权读取路径");
-            input.rules = validateRules(input.rules);
-            lastReport = await execute({ action: "compare", request: input });
-            result = workspace.add(lastReport, input);
+            const comparison = authorizedComparison(input, allowedPaths);
+            comparison.rules = validateRules(comparison.rules);
+            const report = await execute({
+              action: "compare",
+              request: comparison,
+            });
+            result = workspace.add(report, comparison);
             break;
           }
           case "/api/report":

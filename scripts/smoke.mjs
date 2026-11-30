@@ -45,6 +45,8 @@ try {
   const page = await app.firstWindow();
   await page.setViewportSize({ width: 1440, height: 940 });
   await page.locator(".mode-tabs").waitFor();
+  const inputCount = page.getByRole("combobox", { name: "比较数量" });
+  await expect(inputCount).toHaveValue("2");
   await expect(
     page.getByRole("button", { name: "关闭窗口", exact: true }),
   ).toBeVisible();
@@ -527,8 +529,51 @@ try {
   await expect(
     page.locator('.folder-breadcrumbs [aria-current="page"]'),
   ).toHaveText("src");
+  await page.getByRole("tab", { name: "文件比较", exact: true }).click();
+  await inputCount.selectOption("3");
+  const compareButton = page.getByRole("button", {
+    name: "开始比较",
+    exact: true,
+  });
+  await expect(compareButton).toBeDisabled();
+  for (const [index, label] of ["A", "B", "C"].entries()) {
+    const filename = path.join(tmp, `three-${label}.txt`);
+    await fs.writeFile(filename, `header\nvalue-${label}\n`);
+    await app.evaluate(({ dialog }, filename) => {
+      dialog.showOpenDialog = async () => ({
+        canceled: false,
+        filePaths: [filename],
+      });
+    }, filename);
+    await page
+      .getByRole("button", { name: "选择文件", exact: true })
+      .nth(index)
+      .click();
+  }
+  await compareButton.click();
+  const multiWindow = app.waitForEvent("window");
+  await page.locator('[data-object-path="three-A.txt"]').dblclick();
+  const multi = await multiWindow;
+  const table = multi.getByRole("table", { name: "多路差分明细" });
+  await expect(table.getByRole("columnheader")).toHaveCount(3);
+  await multi.getByRole("button", { name: "下一处差异" }).click();
+  await expect(
+    table.locator("tr.focused-row .version-content > span:last-child"),
+  ).toHaveText(["value-A", "value-B", "value-C"]);
+  await expect(multi.locator(".merge-table")).toHaveCount(0);
+  await exportFromMenu(multi, "HTML 报告");
+  await expect(multi.getByRole("status")).toContainText("已导出");
+  if (!(await fs.readFile(html, "utf8")).includes("value-C"))
+    throw new Error("The third version was omitted from the report");
+  await inputCount.selectOption("2");
+  await expect(page.getByRole("textbox", { name: "版本 C 路径" })).toHaveCount(
+    0,
+  );
+  await expect(page.getByRole("textbox", { name: "左侧路径" })).toHaveValue(
+    path.join(tmp, "three-A.txt"),
+  );
   console.log(
-    "PASS: duplicate WAR/JAR versions, correct entry opening, complete export, overview, visual navigation, XLS and merge/save",
+    "PASS: three-way file comparison and export, duplicate WAR/JAR versions, overview, visual navigation, XLS and two-way merge/save",
   );
 } finally {
   await app?.close();

@@ -5,6 +5,8 @@ import { readArchive } from "./archive.mjs";
 import { makeNormalizer, columnNumber, columnName } from "./rules.mjs";
 import { readLegacyWorkbook } from "./legacy-excel.mjs";
 
+const MAX_CHANGES = 12000;
+
 function displayValue(value, formulas) {
   if (value === undefined || value === null) return "";
   if (value instanceof Date) return value.toISOString();
@@ -42,25 +44,17 @@ async function readWorkbook(buffer, rules) {
   return sheets;
 }
 
-export async function compareExcel(leftBuffer, rightBuffer, rules) {
-  const left = leftBuffer ? await readWorkbook(leftBuffer, rules) : new Map();
-  const right = rightBuffer
-    ? await readWorkbook(rightBuffer, rules)
-    : new Map();
-  const normalize = makeNormalizer(rules),
-    changes = [],
-    sheets = [];
-  const counts = { added: 0, removed: 0, changed: 0, equal: 0 };
+function rowExtent(rows) {
+  let last = 0;
+  for (const row of rows?.keys() || []) last = Math.max(last, row);
+  return last;
+}
+
+function workbookRowMatcher(rules, normalize) {
   const keys = rules.excelKeyColumns
     ? rules.excelKeyColumns.split(",").map(columnNumber)
     : [];
-  let totalChanges = 0;
-  const extent = (rows) => {
-    let last = 0;
-    for (const row of rows?.keys() || []) last = Math.max(last, row);
-    return last;
-  };
-  const align = (rows, sheet) => {
+  return (rows, sheet) => {
     const result = new Map();
     for (const row of rows?.values() ?? []) {
       let key = String(row.number);
@@ -80,6 +74,20 @@ export async function compareExcel(leftBuffer, rightBuffer, rules) {
     }
     return result;
   };
+}
+
+export async function compareExcel(leftBuffer, rightBuffer, rules) {
+  const left = leftBuffer ? await readWorkbook(leftBuffer, rules) : new Map();
+  const right = rightBuffer
+    ? await readWorkbook(rightBuffer, rules)
+    : new Map();
+  const normalize = makeNormalizer(rules),
+    align = workbookRowMatcher(rules, normalize),
+    keyed = !!rules.excelKeyColumns,
+    changes = [],
+    sheets = [];
+  const counts = { added: 0, removed: 0, changed: 0, equal: 0 };
+  let totalChanges = 0;
   for (const name of new Set([...left.keys(), ...right.keys()])) {
     const a = align(left.get(name), name),
       b = align(right.get(name), name);
@@ -105,10 +113,10 @@ export async function compareExcel(leftBuffer, rightBuffer, rules) {
         sheetCounts[status]++;
         if (status !== "equal") {
           totalChanges++;
-          if (changes.length < 12000)
+          if (changes.length < MAX_CHANGES)
             changes.push({
               sheet: name,
-              key: keys.length && key !== "__header__" ? key : "",
+              key: keyed && key !== "__header__" ? key : "",
               column: columnName(col),
               leftRow: l?.number ?? null,
               rightRow: r?.number ?? null,
@@ -131,8 +139,8 @@ export async function compareExcel(leftBuffer, rightBuffer, rules) {
       status,
       leftRows: left.get(name)?.size ?? 0,
       rightRows: right.get(name)?.size ?? 0,
-      leftMaxRow: extent(left.get(name)),
-      rightMaxRow: extent(right.get(name)),
+      leftMaxRow: rowExtent(left.get(name)),
+      rightMaxRow: rowExtent(right.get(name)),
       counts: sheetCounts,
     });
   }
@@ -144,6 +152,66 @@ export async function compareExcel(leftBuffer, rightBuffer, rules) {
     counts,
     totalChanges,
     truncated: totalChanges > changes.length,
-    keyed: !!keys.length,
+    keyed,
+  };
+}
+
+export async function compareExcelVersions(buffers, rules) {
+  const workbooks = [];
+  for (const buffer of buffers)
+    workbooks.push(buffer ? await readWorkbook(buffer, rules) : new Map());
+  const normalize = makeNormalizer(rules),
+    align = workbookRowMatcher(rules, normalize),
+    keyed = !!rules.excelKeyColumns,
+    changes = [],
+    sheets = [];
+  let totalChanges = 0;
+  for (const name of new Set(workbooks.flatMap((book) => [...book.keys()]))) {
+    const rows = workbooks.map((book) => book.get(name));
+    const aligned = rows.map((version) => align(version, name));
+    const start = totalChanges;
+    for (const key of new Set(
+      aligned.flatMap((version) => [...version.keys()]),
+    )) {
+      const matched = aligned.map((version) => version.get(key));
+      const columns = new Set(
+        matched.flatMap((row) => [...(row?.cells.keys() ?? [])]),
+      );
+      for (const col of columns) {
+        const values = matched.map((row) => row?.cells.get(col) ?? "");
+        const first = normalize(values[0]);
+        if (values.slice(1).every((value) => normalize(value) === first))
+          continue;
+        totalChanges++;
+        if (changes.length < MAX_CHANGES)
+          changes.push({
+            sheet: name,
+            key: keyed && key !== "__header__" ? key : "",
+            column: columnName(col),
+            values: matched.map((row, i) =>
+              row ? { row: row.number, value: values[i] } : null,
+            ),
+            status: "changed",
+          });
+      }
+    }
+    sheets.push({
+      name,
+      status: rows.some((version) => !version)
+        ? "missing"
+        : totalChanges > start
+          ? "changed"
+          : "equal",
+      rowCounts: rows.map((version) => version?.size ?? null),
+    });
+  }
+  return {
+    kind: "excel",
+    equal: sheets.every((sheet) => sheet.status === "equal"),
+    sheets,
+    changes,
+    totalChanges,
+    truncated: totalChanges > changes.length,
+    keyed,
   };
 }

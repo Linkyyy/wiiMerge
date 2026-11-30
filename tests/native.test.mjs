@@ -158,6 +158,34 @@ test("native preferences round-trip and progress streams close with the service"
   await s.close();
 });
 
+test("every multi-file path must be host-authorized and the report opens read-only", async (t) => {
+  const s = await setup(t);
+  const paths = await Promise.all(
+    ["A", "B", "C", "D"].map(async (label) => {
+      const filename = path.join(s.dir, label + ".txt");
+      await fs.writeFile(filename, label);
+      return filename;
+    }),
+  );
+  for (const filename of paths.slice(0, 3))
+    await s.post("/native/authorize", { path: filename }, true);
+  const request = { mode: "files", paths };
+  await assert.rejects(s.post("/api/compare", request), /授权/);
+  await assert.rejects(
+    s.post("/api/compare", { mode: "files", paths: [...paths, paths[0]] }),
+    /2 至 4/,
+  );
+  await s.post("/native/authorize", { path: paths[3] }, true);
+  const report = await s.post("/api/compare", request);
+  assert.deepEqual(report.paths, paths);
+  const retrieved = await s.post("/api/report", { id: report.id });
+  assert.equal(retrieved.items[0].details.rows[0].values[3].text, "D");
+  await assert.rejects(
+    s.post("/api/open-document", { reportId: report.id, itemKey: "file" }),
+    /仅支持查看和导出/,
+  );
+});
+
 test("multiple native windows keep separate authentication cookies", async (t) => {
   const a = await setup(t),
     b = await setup(t);

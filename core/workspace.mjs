@@ -122,7 +122,10 @@ export class Workspace {
       if (!unused) throw new Error("比较会话过多，请关闭文件差分后重试");
       this.reports.delete(unused);
     }
-    this.reports.set(report.id, { report, request: structuredClone(request) });
+    const input = structuredClone(request);
+    if (input.mode !== "text" && input.paths?.length === 2)
+      [input.left, input.right] = input.paths;
+    this.reports.set(report.id, { report, request: input });
     return report;
   }
   session(id) {
@@ -136,6 +139,7 @@ export class Workspace {
   }
   getReport(id) {
     const report = structuredClone(this.session(id).report);
+    if (report.paths) return report;
     for (const d of this.documents.values())
       if (
         d.reportId === id &&
@@ -151,14 +155,15 @@ export class Workspace {
     return updateFolderStatuses(report);
   }
   async open(reportId, itemKey) {
+    const { report, request } = this.session(reportId);
+    if (report.paths) throw new Error("多路比较仅支持查看和导出差分");
     const old = [...this.documents.values()].find(
       (d) => d.reportId === reportId && d.itemKey === itemKey,
     );
     if (old) return this.describe(old);
     if (this.documents.size >= 32)
       throw new Error("最多同时打开 32 个文本文件");
-    const { report, request } = this.session(reportId),
-      item = report.items.find((i) => i.key === itemKey);
+    const item = report.items.find((i) => i.key === itemKey);
     if (!item || item.type !== "text" || item.error)
       throw new Error("该条目不支持文本合并");
     const sources = {};
@@ -341,8 +346,9 @@ export class Workspace {
 
   async adoptFile(reportId, itemKey, from) {
     if (!["left", "right"].includes(from)) throw new Error("无效的采用方向");
-    const session = this.session(reportId),
-      item = session.report.items.find((i) => i.key === itemKey);
+    const session = this.session(reportId);
+    if (session.report.paths) throw new Error("多路比较仅支持查看和导出差分");
+    const item = session.report.items.find((i) => i.key === itemKey);
     if (
       !item ||
       item.error ||

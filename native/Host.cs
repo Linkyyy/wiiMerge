@@ -300,7 +300,7 @@ namespace WiiMerge {
             if (!saveAs || destination != null) result = await Post("/native/save-document", new { id = args["id"], side, path = destination }); break;
           }
           case "droppedPaths": {
-            if (message.AdditionalObjects == null || message.AdditionalObjects.Count < 1 || message.AdditionalObjects.Count > 2) throw new Exception("一次拖入一个或两个文件 / 文件夹。");
+            if (message.AdditionalObjects == null || message.AdditionalObjects.Count < 1 || message.AdditionalObjects.Count > 4) throw new Exception("一次最多拖入四个文件或文件夹。");
             var values = new List<object>();
             foreach (object obj in message.AdditionalObjects) { var file = obj as CoreWebView2File; if (file == null) throw new Exception("无效的拖放文件。"); values.Add(await Post("/native/authorize", new { path = file.Path })); }
             result = values; break;

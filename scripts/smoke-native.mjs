@@ -38,6 +38,23 @@ let child,
   selected = [],
   exportPath = path.join(tmp, "report.html");
 const windows = [];
+async function dropPaths(page, paths) {
+  selected = paths;
+  await page.evaluate(
+    (names) => {
+      const transfer = new DataTransfer();
+      for (const name of names) transfer.items.add(new File([""], name));
+      document.querySelector(".app-shell").dispatchEvent(
+        new DragEvent("drop", {
+          bubbles: true,
+          cancelable: true,
+          dataTransfer: transfer,
+        }),
+      );
+    },
+    paths.map((filename) => path.basename(filename)),
+  );
+}
 async function post(route, value) {
   const r = await fetch(ready.origin + route, {
     method: "POST",
@@ -142,19 +159,7 @@ try {
   const page = await context.newPage();
   await page.goto(ready.launchURL);
   await page.locator(".mode-tabs").waitFor();
-  selected = [left, right];
-  await page.evaluate(() => {
-    const transfer = new DataTransfer();
-    transfer.items.add(new File([""], "before"));
-    transfer.items.add(new File([""], "after"));
-    document.querySelector(".app-shell").dispatchEvent(
-      new DragEvent("drop", {
-        bubbles: true,
-        cancelable: true,
-        dataTransfer: transfer,
-      }),
-    );
-  });
+  await dropPaths(page, [left, right]);
   await expect(page.getByRole("tab", { name: "文件夹比较" })).toHaveAttribute(
     "aria-selected",
     "true",
@@ -201,8 +206,36 @@ try {
   await diff.screenshot({
     path: path.join(root, "artifacts/native-tabs-merge.png"),
   });
+  const third = path.join(tmp, "third");
+  const fourth = path.join(tmp, "fourth");
+  await fs.mkdir(third);
+  await fs.mkdir(fourth);
+  await fs.writeFile(path.join(third, "extra.txt"), "third-only-value");
+  await fs.writeFile(path.join(fourth, "extra.txt"), "fourth-only-value");
+  await dropPaths(page, [left, right, third, fourth]);
+  await expect(page.getByRole("combobox", { name: "比较数量" })).toHaveValue(
+    "4",
+  );
+  await expect(page.getByRole("textbox", { name: "版本 D 路径" })).toHaveValue(
+    fourth,
+  );
+  await page.getByRole("button", { name: "开始比较", exact: true }).click();
+  const extra = page.locator('[data-object-path="extra.txt"]');
+  await expect(extra).toContainText("部分版本缺失");
+  await expect(extra.locator(".version-presence")).toHaveText([
+    "—",
+    "—",
+    "✓",
+    "✓",
+  ]);
+  await extra.dblclick();
+  await expect.poll(() => windows.length).toBe(2);
+  const multi = windows[1].getByRole("table", { name: "多路差分明细" });
+  await expect(multi.getByRole("columnheader")).toHaveCount(4);
+  await expect(multi).toContainText("third-only-value");
+  await expect(multi).toContainText("fourth-only-value");
   console.log(
-    "PASS: dual-folder drop, separate native view, archive Tabs, staged hunk merge and complete draft report",
+    "PASS: two- and four-folder drop, multi-version presence, archive Tabs, staged hunk merge and complete draft report",
   );
 } finally {
   await browser?.close();

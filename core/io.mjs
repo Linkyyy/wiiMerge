@@ -1,6 +1,18 @@
 import fs from "node:fs/promises";
 import { constants } from "node:fs";
 import { createHash } from "node:crypto";
+import path from "node:path";
+import { comparisonPaths } from "./inputs.mjs";
+
+export function authorizedComparison(request, allowedPaths) {
+  const paths = comparisonPaths(request).map((filename) =>
+    path.resolve(filename),
+  );
+  if (paths.some((filename) => !allowedPaths.has(filename)))
+    throw new Error("请通过选择按钮或拖放授权读取每个版本的路径");
+  if (!paths.length) return request;
+  return { mode: request.mode, rules: request.rules, paths };
+}
 
 async function openFile(filename) {
   if ((await fs.lstat(filename)).isSymbolicLink())

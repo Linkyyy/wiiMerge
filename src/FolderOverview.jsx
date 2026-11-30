@@ -19,14 +19,21 @@ import {
   ToolbarSlot,
 } from "./WorkspaceControls.jsx";
 import { overviewTree, treeRows } from "../core/tree.mjs";
+import { MISSING_LABEL, VERSION_LABELS } from "../core/inputs.mjs";
 import Pagination, { usePagination } from "./Pagination.jsx";
 
-const labels = {
+const pairLabels = {
   changed: "有差异",
   equal: "一致",
   added: "仅右侧",
   removed: "仅左侧",
   error: "未能比较",
+};
+const versionStatuses = {
+  changed: pairLabels.changed,
+  equal: pairLabels.equal,
+  missing: MISSING_LABEL,
+  error: pairLabels.error,
 };
 const types = {
   directory: "文件夹",
@@ -34,6 +41,7 @@ const types = {
   text: "文本",
   excel: "Excel",
   binary: "二进制",
+  file: "文件",
 };
 const basename = (p) => p.split("/").pop();
 export default function FolderOverview({
@@ -48,6 +56,10 @@ export default function FolderOverview({
   compact = false,
   toolbarHost,
 }) {
+  const versions = report.paths
+    ? VERSION_LABELS.slice(0, report.paths.length)
+    : [];
+  const labels = report.paths ? versionStatuses : pairLabels;
   const [search, setSearch] = useState(""),
     [expanded, setExpanded] = useState(new Set()),
     [collapsed, setCollapsed] = useState(new Set()),
@@ -232,7 +244,11 @@ export default function FolderOverview({
             />
             隐藏差异项
           </label>
-          <span>红：仅左侧 · 绿：仅右侧 · 橙：内容不同</span>
+          <span>
+            {report.paths
+              ? "✓ 存在 · — 缺失"
+              : "红：仅左侧 · 绿：仅右侧 · 橙：内容不同"}
+          </span>
         </div>
       )}
       <ToolbarSlot host={compact ? toolbarHost : null}>
@@ -350,6 +366,19 @@ export default function FolderOverview({
             <th>名称 / 路径</th>
             <th>类型</th>
             <th>状态</th>
+            {versions.map((label, index) => (
+              <th
+                className="version-presence"
+                key={label}
+                scope="col"
+                title={report.paths[index]}
+                aria-label={`版本 ${label}`}
+              >
+                <span className="side-tag" data-version={label}>
+                  {label}
+                </span>
+              </th>
+            ))}
             <th>内部文件</th>
           </tr>
         </thead>
@@ -456,10 +485,26 @@ export default function FolderOverview({
                 </td>
                 <td>{types[i.type] || i.type}</td>
                 <td>
-                  <span className={`status-pill ${i.status}`}>
+                  <span className={`status-pill ${i.status}`} title={i.error}>
                     {labels[i.status]}
                   </span>
                 </td>
+                {i.versions?.map((version, index) => (
+                  <td
+                    className="version-presence"
+                    key={versions[index]}
+                    aria-label={`版本 ${versions[index]}：${version ? types[version.type] + "存在" : "缺失"}`}
+                    title={
+                      version
+                        ? `${types[version.type]} · ${version.path}`
+                        : "缺失"
+                    }
+                  >
+                    <span className={version ? "is-present" : "is-absent"}>
+                      {version ? "✓" : "—"}
+                    </span>
+                  </td>
+                ))}
                 <td>
                   {i.container
                     ? `${i.counts.total} 个 · 差分 ${i.counts.total - i.counts.equal}`
