@@ -31,10 +31,10 @@ window.matchMedia("(min-width:681px)").addEventListener("change", (event) => {
 const before = [
   "app:",
   "  name: wiiMerge",
-  "  version: 0.5.0",
+  "  version: 0.6.0",
   "compare:",
-  "  types: [text, excel]",
-  "  ignoreSpaces: false",
+  "  type: text",
+  "  trim: false",
   "export:",
   "  format: html",
 ];
@@ -43,8 +43,8 @@ const after = [
   "  name: wiiMerge",
   "  version: {{VERSION}}",
   "compare:",
-  "  types: [text, excel, zip]",
-  "  ignoreSpaces: true",
+  "  type: class",
+  "  trim: true",
   "export:",
   "  format: html",
 ];
@@ -126,29 +126,65 @@ const screens = {
     src: "assets/workspace-multi.png",
     width: 1440,
     height: 940,
-    alt: "wiiMerge 四路对齐并排比较四份配置文件，显示各自的行号",
-    caption: "四个版本共享行对齐，各自保留原始行号。条纹表示此版本缺少对应行。",
+    alt: "wiiMerge 并排比较开发、测试、预发布和生产环境的四份订单服务配置",
+    caption:
+      "四份配置按内容对齐，保留各自的原始行号。条纹表示该版本缺少这一行。",
   },
   tree: {
     src: "assets/workspace-tree.png",
-    width: 1440,
-    height: 940,
-    alt: "wiiMerge 树形差分一览，展开差异目录并隐藏一致项",
-    caption: "展开所有差异，保留完整目录路径，也能隐藏一致项。",
+    width: 1080,
+    height: 830,
+    alt: "WAR 差分树中展开了变更的 JAR，并标出了两个 MD5 一致的 JAR",
+    caption:
+      "展开 orders.war，找到有差异的 Price.class。两个 MD5 一致的 JAR 保留为归档条目。",
   },
   text: {
     src: "assets/workspace-text.png",
-    width: 1440,
-    height: 940,
-    alt: "wiiMerge 两行紧凑工作区，单条图形导航和左右文本差分",
-    caption: "两行紧凑工具栏，沿着单条位置图跳转，再按块采用左侧或右侧内容。",
+    width: 1100,
+    height: 780,
+    alt: "两个环境的配置差异、左侧位置图和左右双向合并按钮",
+    caption:
+      "沿着左侧位置图查看五处配置差异。用中间的箭头逐块采用左侧或右侧内容。",
   },
   excel: {
     src: "assets/workspace-excel.png",
     width: 1050,
     height: 720,
-    alt: "wiiMerge 比较 XLS 与 XLSX 文件，显示工作表和单元格差异",
-    caption: "XLS 与 XLSX 直接比较，保留工作表、单元格地址与左右两侧数据。",
+    alt: "XLS 和 XLSX 商品清单按商品编号匹配，显示单元格位置和修改前后的值",
+    caption:
+      "按商品编号核对两份清单。SKU-002 的单价从 249 调整到 229，库存从 50 变为 86。",
+  },
+  java: {
+    src: "assets/workspace-java.png",
+    width: 1050,
+    height: 720,
+    alt: "Price.class 反编译后并排显示两版 Java 代码，第 5 行的乘数从 1 变成了 2",
+    caption:
+      "第 5 行的乘数从 1 改为 2。上方说明标明代码由 Vineflower 反编译生成，行号对应生成的代码。",
+  },
+  html: {
+    src: "assets/report-html.png",
+    width: 1520,
+    height: 478,
+    alt: "日语 HTML 报告的 SQL 差分明细，左侧为导航图，右侧为三列确认栏",
+    caption:
+      "HTML 报告可用侧栏逐行跳转。确认意见不会自动保存，请在离开页面前打印或另存为 PDF。",
+  },
+  workbook: {
+    src: "assets/report-excel.png",
+    width: 1550,
+    height: 321,
+    alt: "日语 Excel 差分明细，首行标明修改、新增和删除数量，右侧为三列确认栏",
+    caption:
+      "Excel 工作表首行汇总变化，黄色标出差异。点击左上角的链接可返回文件清单。",
+  },
+  ja: {
+    src: "assets/workspace-ja.png",
+    width: 1440,
+    height: 940,
+    alt: "首次启动的日语主窗口，右上角有日本語语言选择器",
+    caption:
+      "点击右上角「日本語」切换到简体中文。设置保存在本机，下次启动沿用上次选择。",
   },
 };
 const screenTabs = [...document.querySelectorAll("[data-screen]")];
@@ -182,6 +218,13 @@ screenTabs.forEach((tab, index) => {
     screenTabs[next].focus();
   });
 });
+document.querySelectorAll("[data-preview]").forEach((link) => {
+  link.addEventListener("click", () => {
+    const tab = $("#tab-" + link.dataset.preview);
+    chooseScreen(tab);
+    tab.focus({ preventScroll: true });
+  });
+});
 const dialog = $("#screenshot-dialog");
 $("#open-screenshot").addEventListener("click", () => {
   const source = $("#workspace-image"),
@@ -190,7 +233,11 @@ $("#open-screenshot").addEventListener("click", () => {
   image.alt = source.alt;
   image.width = source.width;
   image.height = source.height;
+  const tab = $(".workspace-tabs [aria-selected=true]");
+  $("#screenshot-dialog-title").textContent =
+    "wiiMerge · " + tab.textContent.trim().replace(/\s+/g, " ");
   dialog.showModal();
+  $(".dialog-canvas").scrollTo(0, 0);
   document.body.classList.add("dialog-open");
 });
 $("#close-screenshot").addEventListener("click", () => dialog.close());

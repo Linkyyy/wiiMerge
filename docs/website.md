@@ -1,6 +1,6 @@
 # wiiMerge 官网
 
-官网源码在 `website/`，是独立的中文静态产品网站，包含合并交互示例、四路差分等真实桌面截图、功能说明、下载步骤、版本信息和 FAQ。它不接收或比较用户文件，桌面应用仍单独构建。
+官网源码在 `website/`，是独立的中文静态产品网站，包含合并交互示例、四路差分、Java 反编译、日语界面和两种审核报告等 8 组截图、功能说明、下载步骤、版本信息和 FAQ。它不接收或比较用户文件，桌面应用仍单独构建。
 
 ## 本地构建与验证
 
@@ -15,7 +15,7 @@ npm run preview:site
 PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/chromium npm run test:site
 ```
 
-`test:site` 启动临时回环 HTTP 服务，使用真实浏览器检查合并示例、截图 Tab、放大预览、FAQ、手机菜单、复制包名、下载链接、锚点、资源和生产 CSP。覆盖 1440、768、390、360 像素视口。截图为 `artifacts/website-desktop.png` 和 `artifacts/website-mobile.png`。CI 使用预装的 Google Chrome。
+`test:site` 启动临时回环 HTTP 服务，使用真实浏览器检查合并示例、功能卡片到截图的跳转、截图 Tab、放大预览、FAQ、手机菜单、复制包名、版本与体积、下载链接、锚点、资源和生产 CSP。覆盖 1440、768、390、360 像素视口。截图为 `artifacts/website-desktop.png` 和 `artifacts/website-mobile.png`。CI 使用预装的 Google Chrome。
 
 ## Vercel 发布
 
@@ -35,4 +35,4 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/chromium npm run test:site
 
 更新 `website/release.json` 的版本号、已成功的 GitHub Actions 构建地址及两种包的体积，并更新 `website/assets/` 中的产品截图。版本号必须与根 `package.json` 一致，构建会检查这一点。
 
-当前下载入口指向已验证的 0.6.0 构建，精简包为 `wiiMerge-WebView2-Windows-x64`，兼容包为 `wiiMerge-Windows-x64`。GitHub Artifacts 需要登录且有保留期限，因此官网明确显示下载步骤；构建产物过期时需要更新链接。
+当前下载入口指向已验证的 0.7.0 构建，精简包为 `wiiMerge-WebView2-Windows-x64`，兼容包为 `wiiMerge-Windows-x64`。GitHub Artifacts 需要登录且有保留期限，因此官网明确显示下载步骤；构建产物过期时需要更新链接。

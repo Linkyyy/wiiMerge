@@ -119,6 +119,25 @@ try {
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).not.toBeVisible();
   await expect(page.locator("body")).not.toHaveClass(/dialog-open/);
+  const preview = page.locator("#workspace-image");
+  for (const [tab, asset] of Object.entries({
+    java: "workspace-java",
+    html: "report-html",
+    workbook: "report-excel",
+    ja: "workspace-ja",
+  })) {
+    await page.locator(`[data-preview="${tab}"]`).first().click();
+    await expect(page.locator(`[data-screen="${tab}"]`)).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await expect(preview).toHaveAttribute(
+      "src",
+      new RegExp(`${asset}[.][a-f0-9]{12}[.]png$`),
+    );
+    await preview.evaluate((image) => image.decode());
+    await expect(page.locator("#workspace-caption")).not.toBeEmpty();
+  }
   await page.getByRole("tab", { name: "文件夹与归档", exact: true }).click();
   await page.locator("#copy-package").click();
   await expect(page.locator("#copy-status")).toHaveText("包名已复制");
@@ -126,6 +145,12 @@ try {
     await page.evaluate(() => navigator.clipboard.readText()),
     "wiiMerge-WebView2-Windows-x64",
   );
+  await expect(page.locator("#download")).toContainText("v" + release.version);
+  await expect(page.locator(".recommended")).toContainText(release.liteSize);
+  await expect(page.locator(".compatibility")).toContainText(
+    release.compatSize,
+  );
+  await expect(page.locator(".download-link")).toHaveCount(2);
   for (const link of await page.locator(".download-link").all())
     await expect(link).toHaveAttribute("href", release.downloadUrl);
   await page

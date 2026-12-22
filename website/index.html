@@ -7,14 +7,14 @@
     <title>wiiMerge — 看清每一处差异，放心合并</title>
     <meta
       name="description"
-      content="wiiMerge 是免费的 Windows 桌面差分工具。支持同时比较 2 至 4 个文件或文件夹，查看文本、Excel 和 ZIP / WAR / JAR 差分，并导出 HTML 或 Excel 报告。所有比较在本地完成。"
+      content="wiiMerge 是免费的 Windows 桌面差分工具。可在本地比较 2 至 4 个文件或文件夹，反编译 Java Class，核对 Excel、ZIP、WAR 和 JAR，导出带统计和确认列的 HTML 或 Excel 报告。支持简体中文和日语。"
     />
     <meta property="og:type" content="website" />
     <meta property="og:locale" content="zh_CN" />
     <meta property="og:title" content="wiiMerge — 看清每一处差异，放心合并" />
     <meta
       property="og:description"
-      content="同时比较 2 至 4 个文件或文件夹，查看各版本的差异。免费开源，Windows 优先。"
+      content="直接对比 WAR 和 JAR 里的 Java 代码，核对 Excel 单元格，把文件清单和差分明细导出为 HTML 或 Excel 报告。支持简体中文和日语，全部在本机处理。"
     />
     {{SOCIAL_META}}
     <link rel="icon" type="image/svg+xml" href="assets/mark.svg" />
@@ -61,8 +61,8 @@
       <section class="hero container" aria-labelledby="hero-title">
         <div class="hero-copy">
           <a class="release-pill" href="#release-notes"
-            ><span class="live-dot"></span>v{{VERSION}} 已发布
-            <span class="pill-divider"></span>支持三路、四路差分<svg
+            ><span class="live-dot"></span>v{{VERSION}} 版本更新
+            <span class="pill-divider"></span>Java 反编译和报告审核<svg
               class="icon"
             >
               <use href="assets/icons.svg#arrow" /></svg
@@ -71,8 +71,8 @@
             看清每一处差异，<br /><span class="accent-word">放心合并。</span>
           </h1>
           <p class="hero-description">
-            一次比较 2 至 4 个文件或文件夹。查看各版本的文本、Excel
-            或归档差异，并导出一份完整报告。
+            一次比较 2 至 4 个文件或文件夹。核对文本和 Excel，直接查看 WAR、JAR
+            中的 Java 代码变化，再导出带审核栏的 HTML 或 Excel 报告。
           </p>
           <div class="hero-actions">
             <a class="button button-primary" href="#download"
@@ -104,7 +104,7 @@
         <div class="hero-visual">
           <div class="visual-halo" aria-hidden="true"></div>
           <div class="floating-label">
-            <span class="green-dot"></span>把注意力留给真正的变化
+            <span class="green-dot"></span>点击左侧色块，定位差异
           </div>
           <div class="merge-demo" aria-label="文本合并交互示例">
             <div class="demo-topbar">
@@ -162,13 +162,13 @@
       </section>
       <div class="formats-bar">
         <div class="container formats-inner">
-          <span class="formats-label">你常用的文件，都能认真比较</span
+          <span class="formats-label">支持的格式</span
           ><span
             ><svg class="icon"><use href="assets/icons.svg#folder" /></svg
             >文件夹</span
           ><span
             ><svg class="icon"><use href="assets/icons.svg#file" /></svg>文本 /
-            代码</span
+            Java Class</span
           ><span
             ><svg class="icon"><use href="assets/icons.svg#grid" /></svg>XLS ·
             XLSX</span
@@ -176,9 +176,10 @@
             ><svg class="icon"><use href="assets/icons.svg#archive" /></svg>ZIP
             · WAR · JAR</span
           ><span class="format-export"
-            >HTML / Excel 报告
-            <svg class="icon">
-              <use href="assets/icons.svg#arrow-up-right" /></svg
+            ><a href="#workspace" data-preview="html"
+              >HTML / Excel 报告
+              <svg class="icon">
+                <use href="assets/icons.svg#arrow-up-right" /></svg></a
           ></span>
         </div>
       </div>
@@ -189,11 +190,13 @@
       >
         <div class="section-heading">
           <div>
-            <span class="eyebrow">细节看得见，工作接得上</span>
-            <h2 id="features-title">比较之后，<br />还有更顺手的下一步。</h2>
+            <span class="eyebrow">比较与审核</span>
+            <h2 id="features-title">
+              从发布包到一行代码，<br />逐层核对每处改动。
+            </h2>
           </div>
           <p>
-            展开差异、跳转位置、采用内容、导出报告。<br />把原本分散的操作，放回同一个工作区。
+            用差分树找到改动的文件，双击查看内容。<br />两路文本可以按块合并，多路比较可以并排审核。
           </p>
         </div>
         <div class="features-grid">
@@ -201,14 +204,14 @@
             <div class="feature-icon purple">
               <svg class="icon"><use href="assets/icons.svg#archive" /></svg>
             </div>
-            <h3>从文件夹，一路看到归档深处。</h3>
+            <h3>展开有变化的 WAR 和 JAR</h3>
             <p>
-              树形展开项目，一键展开所有差异。双击 ZIP、WAR、JAR，在新 Tab
-              中继续查看内部文件。
+              WAR 及其内嵌归档会逐层核对大小和 MD5，一致的包跳过展开。即使同一个
+              JAR 出现多次，也能按顺序逐个配对。
             </p>
             <div
               class="archive-illustration"
-              aria-label="WAR 内的 JAR 和文本文件差异示意"
+              aria-label="WAR 内的 JAR 和 Class 文件差异示意"
             >
               <div>
                 <svg class="icon"><use href="assets/icons.svg#folder" /></svg
@@ -216,7 +219,7 @@
               </div>
               <div class="tree-indent-one">
                 <svg class="icon"><use href="assets/icons.svg#archive" /></svg
-                >app.war <i>有差异</i>
+                >orders.war <i>有差异</i>
               </div>
               <div class="tree-indent-two">
                 <svg class="icon"><use href="assets/icons.svg#folder" /></svg
@@ -224,22 +227,53 @@
               </div>
               <div class="tree-indent-three">
                 <svg class="icon"><use href="assets/icons.svg#archive" /></svg
-                >core.jar
+                >order-core.jar
               </div>
               <div class="tree-indent-four">
                 <svg class="icon"><use href="assets/icons.svg#file" /></svg
-                >application.yml <span class="tiny-change">M</span>
+                >Price.class <span class="tiny-change">M</span>
               </div>
+            </div>
+          </article>
+          <article class="feature-card feature-java">
+            <div class="feature-icon blue">
+              <svg class="icon"><use href="assets/icons.svg#file" /></svg>
+            </div>
+            <h3>把 Class 反编译成 Java 再比较</h3>
+            <p>
+              内置 Vineflower，无需安装 JDK。双击 .class
+              文件即可并排查看只读代码，直接定位到变化的行和字符。
+            </p>
+            <div
+              class="code-sample"
+              aria-label="反编译的 Java 示例，乘数从 1 改成了 2"
+            >
+              <div>
+                <span>Price.class</span
+                ><a href="#workspace" data-preview="java"
+                  >查看 Java 差分
+                  <svg class="icon" aria-hidden="true">
+                    <use href="assets/icons.svg#arrow-up-right" /></svg
+                ></a>
+              </div>
+              <code>public int total(int var1) {</code>
+              <code class="code-before"
+                ><span>−</span>return var1 * <mark>1</mark>;</code
+              >
+              <code class="code-after"
+                ><span>+</span>return var1 * <mark>2</mark>;</code
+              >
+              <code>}</code>
             </div>
           </article>
           <article class="feature-card feature-excel">
             <div class="feature-icon green">
               <svg class="icon"><use href="assets/icons.svg#grid" /></svg>
             </div>
-            <h3>表格，按数据来比。</h3>
+            <h3>用商品编号对齐 Excel 行</h3>
             <p>
-              支持旧版 XLS 和
-              XLSX。按单元格或指定主键列匹配，让行顺序的变化少一点干扰。
+              支持 XLS、XLSX 和 XLSM
+              跨格式比较。指定一列或多列作为主键，行序变化后仍能核对同一商品的价格和库存。
             </p>
             <div class="sheet-illustration" aria-label="Excel 单元格差异示意">
               <div class="sheet-tabs">
@@ -273,13 +307,46 @@
               </table>
             </div>
           </article>
+          <article class="feature-card feature-export">
+            <div class="feature-icon amber">
+              <svg class="icon"><use href="assets/icons.svg#download" /></svg>
+            </div>
+            <h3>用 HTML 或 Excel 逐项审核</h3>
+            <p>
+              文件清单将「文件名」和「文件夹路径」分列展示。可在首行显示统计，并添加确认人、确认结果和意见三列。
+            </p>
+            <div class="report-illustration">
+              <a
+                href="#workspace"
+                data-preview="html"
+                class="report-file html-file"
+              >
+                <svg class="icon"><use href="assets/icons.svg#file" /></svg>
+                <span>HTML<small>侧栏导航 · 逐行跳转</small></span>
+                <svg class="icon" aria-hidden="true">
+                  <use href="assets/icons.svg#arrow-up-right" />
+                </svg>
+              </a>
+              <a
+                href="#workspace"
+                data-preview="workbook"
+                class="report-file excel-file"
+              >
+                <svg class="icon"><use href="assets/icons.svg#grid" /></svg>
+                <span>Excel<small>清单链接 · 分表核对</small></span>
+                <svg class="icon" aria-hidden="true">
+                  <use href="assets/icons.svg#arrow-up-right" />
+                </svg>
+              </a>
+            </div>
+          </article>
           <article class="feature-card feature-rules">
             <div class="feature-icon blue">
               <svg class="icon"><use href="assets/icons.svg#sliders" /></svg>
             </div>
-            <h3>让规则，过滤掉噪声。</h3>
+            <h3>忽略无关变化，保留原文</h3>
             <p>
-              忽略空白与大小写、排除路径、设置正则替换。保存一套适合项目的匹配规则，下次继续使用。
+              用正则替换忽略时间戳，或排除日志目录。保存后，下次比较会沿用这套规则。报告中的文件内容仍保留原文。
             </p>
             <div class="rule-chips">
               <span
@@ -291,25 +358,20 @@
               ><span>路径替换</span><span>Excel 主键列</span>
             </div>
           </article>
-          <article class="feature-card feature-export">
-            <div class="feature-icon amber">
-              <svg class="icon"><use href="assets/icons.svg#download" /></svg>
+          <article class="feature-card feature-language">
+            <div class="feature-icon purple">
+              <svg class="icon"><use href="assets/icons.svg#language" /></svg>
             </div>
-            <h3>把结果，交给下一位查看。</h3>
+            <h3>用中文或日语查看结果</h3>
             <p>
-              导出差分一览和每个文件的明细。折叠、筛选和搜索只影响界面，报告仍覆盖所有比较条目。
+              首次启动默认使用日语。点击窗口右上角的「日本語」可切换到简体中文。所有窗口同步切换，导出的报告也会使用当前语言。
             </p>
-            <div class="report-illustration">
-              <div class="report-file html-file">
-                <svg class="icon"><use href="assets/icons.svg#file" /></svg
-                ><span>HTML<small>独立报告</small></span>
-              </div>
-              <span class="report-plus">+</span>
-              <div class="report-file excel-file">
-                <svg class="icon"><use href="assets/icons.svg#grid" /></svg
-                ><span>EXCEL<small>汇总与明细</small></span>
-              </div>
-            </div>
+            <a class="text-link" href="#workspace" data-preview="ja"
+              >查看日语界面
+              <svg class="icon">
+                <use href="assets/icons.svg#arrow-up-right" />
+              </svg>
+            </a>
           </article>
         </div>
       </section>
@@ -320,9 +382,9 @@
       >
         <div class="container">
           <div class="section-heading centered">
-            <span class="eyebrow">真正的桌面工作区</span>
-            <h2 id="workspace-title">少一点寻找，<span>多一点确定。</span></h2>
-            <p>在差分树查看各版本有哪些文件，双击条目展开并排明细。</p>
+            <span class="eyebrow">桌面界面与报告示例</span>
+            <h2 id="workspace-title">从差分一览<span>到逐行审核。</span></h2>
+            <p>选择下方标签切换示例，点击图片放大查看。</p>
           </div>
           <div class="workspace-tabs" role="tablist" aria-label="界面预览类型">
             <button
@@ -365,6 +427,50 @@
               <svg class="icon"><use href="assets/icons.svg#grid" /></svg>Excel
               表格
             </button>
+            <button
+              role="tab"
+              id="tab-java"
+              aria-controls="workspace-panel"
+              aria-selected="false"
+              tabindex="-1"
+              data-screen="java"
+            >
+              <svg class="icon"><use href="assets/icons.svg#file" /></svg>Java
+              反编译
+            </button>
+            <button
+              role="tab"
+              id="tab-html"
+              aria-controls="workspace-panel"
+              aria-selected="false"
+              tabindex="-1"
+              data-screen="html"
+            >
+              <svg class="icon"><use href="assets/icons.svg#file" /></svg>HTML
+              报告
+            </button>
+            <button
+              role="tab"
+              id="tab-workbook"
+              aria-controls="workspace-panel"
+              aria-selected="false"
+              tabindex="-1"
+              data-screen="workbook"
+            >
+              <svg class="icon"><use href="assets/icons.svg#grid" /></svg>Excel
+              报告
+            </button>
+            <button
+              role="tab"
+              id="tab-ja"
+              aria-controls="workspace-panel"
+              aria-selected="false"
+              tabindex="-1"
+              data-screen="ja"
+            >
+              <svg class="icon"><use href="assets/icons.svg#language" /></svg
+              >日语界面
+            </button>
           </div>
           <figure
             id="workspace-panel"
@@ -377,7 +483,7 @@
                 <img
                   id="workspace-image"
                   src="assets/workspace-multi.png"
-                  alt="wiiMerge 四路对齐并排比较四份配置文件，显示各自的行号"
+                  alt="wiiMerge 并排比较开发、测试、预发布和生产环境的四份订单服务配置"
                   width="1440"
                   height="940"
                   loading="lazy"
@@ -388,9 +494,9 @@
               </button>
             </div>
             <figcaption>
-              <span id="workspace-caption"
-                >四个版本共享行对齐，各自保留原始行号。条纹表示此版本缺少对应行。</span
-              ><span>实际桌面界面 · v{{VERSION}}</span>
+              <span id="workspace-caption" aria-live="polite"
+                >四份配置按内容对齐，保留各自的原始行号。条纹表示该版本缺少这一行。</span
+              ><span>示例数据 · v{{VERSION}}</span>
             </figcaption>
           </figure>
         </div>
@@ -403,7 +509,7 @@
         <div class="section-heading">
           <div>
             <span class="eyebrow">三步，开始比较</span>
-            <h2 id="guide-title">打开就能用，<br />不打断你的工作节奏。</h2>
+            <h2 id="guide-title">选好版本，<br />定位差异，导出报告。</h2>
           </div>
           <a
             class="text-link"
@@ -419,7 +525,7 @@
             <span class="step-number">01</span>
             <h3>选好要比较的版本</h3>
             <p>
-              文件和文件夹比较默认两路。在「比较数量」切换到三路或四路，也可以一次拖入对应数量的同类路径。
+              在右上角切换到简体中文，拖入两到四个文件或文件夹。也可在「文本比较」里直接粘贴左右两段内容。
             </p>
             <div class="step-pair">
               <span>2 路（默认）</span><span>3 路</span><span>4 路</span>
@@ -429,8 +535,8 @@
             <span class="step-number">02</span>
             <h3>沿着差异，快速定位</h3>
             <p>
-              展开差异目录，查看每项在哪些版本存在。打开文件即可并排查看，按 F7
-              跳到下一处差异。
+              点击「展开所有差异」，双击文件查看明细。双路比较时可拖动左侧位置图跳到任意行，也可以用
+              F7 在差异间移动。
             </p>
             <div class="shortcut-note">
               <kbd>F7</kbd><span>下一处差分</span><kbd>Shift</kbd><span>+</span
@@ -441,8 +547,8 @@
             <span class="step-number">03</span>
             <h3>采用内容，导出结果</h3>
             <p>
-              双路模式可采用左侧或右侧内容，核对后保存。HTML 和 Excel
-              报告会收录所选版本的差分。
+              双路文本可按块合并，核对后手动保存。点击 Excel 或
+              HTML，在「导出设置」选择范围、布局和审核选项。确认后可修改带时间戳的文件名。
             </p>
             <div class="shortcut-note">
               <kbd>Alt</kbd><span>+</span><kbd>→</kbd><span>使用左边</span
@@ -552,13 +658,13 @@
             <ol>
               <li>登录 GitHub 并打开下载页面</li>
               <li>在 Artifacts 选择对应 ZIP 包</li>
-              <li>完整解压后运行 <code>wiiMerge.exe</code></li>
+              <li>完整解压后运行相应版本的 .exe</li>
             </ol>
           </div>
           <div id="release-notes" class="release-notes">
-            <b>v{{VERSION}} 本次更新</b><span>三路、四路比较</span
-            ><span>缺失版本标记</span><span>并排差分</span
-            ><span>多路比较报告</span
+            <b>v{{VERSION}} 本次更新</b><span>Java Class 反编译</span
+            ><span>WAR 分层校验</span><span>HTML 差分导航</span
+            ><span>报告统计与确认列</span><span>日语与简体中文</span
             ><a
               href="{{REPOSITORY}}/commits/main"
               target="_blank"
@@ -627,6 +733,35 @@
             </p>
           </details>
           <details>
+            <summary>
+              反编译后的 Java 代码和源码完全一样吗？<span>+</span>
+            </summary>
+            <p>
+              不一定。编译时可能丢失注释或局部变量名。界面和报告会注明代码由反编译生成，行号对应生成的
+              Java 文本。如需比较原始字节，在「比较规则」中关闭「反编译 Java
+              Class」后重新比较。
+            </p>
+          </details>
+          <details>
+            <summary>怎样只导出改动，或保留上下文？<span>+</span></summary>
+            <p>
+              默认保留文件清单，文本和 Java
+              只列差异行。勾选「仅差异文件」可跳过一致文件。需要上下文时，选择
+              HTML 或 Excel
+              的「每个文件一个工作表」，再选「包含一致行」。搜索和分页不影响导出范围。
+            </p>
+          </details>
+          <details>
+            <summary>
+              HTML 报告如何分享？填写的确认意见会保存吗？<span>+</span>
+            </summary>
+            <p>
+              合并报告只需发送一个 HTML
+              文件。选择「每个文件一个网页」时，请将一览页和同级明细文件夹一起打包。确认列可在浏览器中填写，修改不会自动保存。请在离开页面前打印或另存为
+              PDF。若需继续编辑，可导出 Excel 工作簿。
+            </p>
+          </details>
+          <details>
             <summary>保存合并结果前，会保留原文件吗？<span>+</span></summary>
             <p>
               覆盖原文件前会创建备份，并检查文件是否已被其他程序修改。文本保存保留目标侧编码与换行符。归档中的文本通过「另存为」保存，不会自动回写或重新打包归档。
@@ -637,11 +772,12 @@
               下载后怎么运行？缺少 WebView2 怎么办？<span>+</span>
             </summary>
             <p>
-              请完整解压 ZIP，再运行其中的
-              wiiMerge.exe，不要只复制启动器。精简版需要 Microsoft Edge WebView2
-              Runtime 和 .NET Framework 4.8，Windows 11 通常已具备；缺少
-              WebView2 时应用会提供微软官方安装入口。不能安装这些组件时可选择
-              Electron 兼容版。
+              请完整解压 ZIP。精简版请运行
+              <code>wiiMerge.exe</code>，保留同目录下的其他文件。它需要
+              Microsoft Edge WebView2 Runtime 和 .NET Framework 4.8，Windows 11
+              通常已具备。缺少 WebView2
+              时应用会提供微软官方安装入口。如果不能安装这些组件，请下载兼容版，解压后运行
+              <code>wiiMerge-{{VERSION}}-Windows-x64.exe</code>。
             </p>
           </details>
           <details>
@@ -695,7 +831,14 @@
           <svg class="icon"><use href="assets/icons.svg#close" /></svg>
         </button>
       </div>
-      <img id="dialog-image" alt="" width="1440" height="940" />
+      <div
+        class="dialog-canvas"
+        tabindex="0"
+        role="region"
+        aria-label="放大的示例图片"
+      >
+        <img id="dialog-image" alt="" width="1440" height="940" />
+      </div>
     </dialog>
   </body>
 </html>
