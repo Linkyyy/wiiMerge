@@ -1,0 +1,53 @@
+.language-picker {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  margin: 0 10px 0 3px;
+  color: #61769b;
+  -webkit-app-region: no-drag;
+}
+.language-picker select {
+  appearance: none;
+  background: #f5f8fc;
+  color: #4b6083;
+  border: 1px solid #e1e8f2;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 11px;
+  height: 27px;
+  padding: 0 22px 0 27px;
+  min-width: 98px;
+}
+.language-picker select:hover {
+  border-color: #bac9e2;
+  background: #edf3fe;
+}
+.language-picker svg {
+  position: absolute;
+  pointer-events: none;
+}
+.language-picker svg:first-child {
+  left: 8px;
+}
+.language-picker svg:last-child {
+  right: 6px;
+}
+:lang(ja) .capability small {
+  white-space: normal;
+}
+:lang(ja) .export-dialog .export-review-options label {
+  grid-template-columns: auto 9.5em 1fr;
+}
+@media (max-width: 670px) {
+  .language-picker {
+    margin-right: 4px;
+  }
+  .language-picker select {
+    padding-left: 8px;
+    min-width: 78px;
+  }
+  .language-picker svg:first-child {
+    display: none;
+  }
+}

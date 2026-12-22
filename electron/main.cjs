@@ -6,45 +6,29 @@ const {
   Menu,
   session,
 } = require("electron");
-const { Worker } = require("node:worker_threads");
 const path = require("node:path");
 const fs = require("node:fs/promises");
 const { pathToFileURL } = require("node:url");
 
-let window, activeWorker, workspace;
+let window, tasks, workspace;
+let language = "ja";
+const localize = (zh, ja) => (language === "zh" ? zh : ja);
 const windowDirty = new Map();
 const allowedPaths = new Set();
 const root = path.resolve(__dirname, "..");
 const development = !app.isPackaged && process.env.WIIMERGE_DEV === "1";
 const workerURL = new URL("../core/worker.mjs", pathToFileURL(__filename));
 
-function execute(data) {
-  if (activeWorker) return Promise.reject(new Error("已有任务正在运行"));
-  return new Promise((resolve, reject) => {
-    const worker = new Worker(workerURL, {
-      workerData: data,
-    });
-    activeWorker = worker;
-    let settled = false;
-    const finish = (error, value) => {
-      if (settled) return;
-      settled = true;
-      if (activeWorker === worker) activeWorker = null;
-      worker.terminate();
-      error ? reject(error) : resolve(value);
-    };
-    worker.on("message", (message) => {
-      if (message.type === "progress" && window && !window.isDestroyed())
-        window.webContents.send("progress", message.value);
-      if (message.type === "result") finish(null, message.value);
-      if (message.type === "error") finish(new Error(message.message));
-    });
-    worker.on("error", (error) => finish(error));
-    worker.on("exit", (code) => {
-      if (!settled)
-        finish(new Error(code === 1 ? "任务已取消" : "后台比较进程意外退出"));
-    });
-  });
+function reportFilename(format) {
+  const now = new Date();
+  const pad = (n) => String(n).padStart(2, "0");
+  const date = [now.getFullYear(), now.getMonth() + 1, now.getDate()]
+    .map(pad)
+    .join("");
+  const time = [now.getHours(), now.getMinutes(), now.getSeconds()]
+    .map(pad)
+    .join("");
+  return `wiiMerge-${date}-${time}.${format}`;
 }
 
 function handle(name, handler) {
@@ -61,10 +45,36 @@ function handle(name, handler) {
 
 async function setupIPC() {
   const { validateRules, DEFAULT_RULES } = await import("../core/rules.mjs");
+  const languagePath = path.join(app.getPath("userData"), "language.txt");
+  try {
+    if ((await fs.readFile(languagePath, "utf8")).trim() === "zh")
+      language = "zh";
+  } catch {
+    /* New profile. */
+  }
+  setupMenu();
+  handle("load-language", () => language);
+  handle("save-language", async (value) => {
+    if (!["zh", "ja"].includes(value)) throw new Error("Invalid language");
+    language = value;
+    setupMenu();
+    await fs.writeFile(languagePath, value, { mode: 0o600 });
+    return true;
+  });
   const rulesPath = path.join(app.getPath("userData"), "rules.json");
   const { Workspace } = await import("../core/workspace.mjs");
   const { authorizedComparison } = await import("../core/io.mjs");
   const { VERSION_LABELS } = await import("../core/inputs.mjs");
+  const { createTaskRunner } = await import("../core/task-runner.mjs");
+  tasks = createTaskRunner(workerURL, (progress) => {
+    if (progress.phase === "export") {
+      for (const target of BrowserWindow.getAllWindows())
+        if (target === window || target.wiimergeReportId === progress.reportId)
+          target.webContents.send("progress", progress);
+    } else if (window && !window.isDestroyed())
+      window.webContents.send("progress", progress);
+  });
+  const { execute } = tasks;
   workspace = new Workspace(execute, app.getPath("userData"), (report) => {
     for (const w of BrowserWindow.getAllWindows())
       w.webContents.send("progress", { reportUpdated: report });
@@ -72,7 +82,10 @@ async function setupIPC() {
   handle("choose-path", async (kind) => {
     if (!["file", "folder"].includes(kind)) throw new Error("无效的选择类型");
     const selected = await dialog.showOpenDialog(window, {
-      title: kind === "folder" ? "选择比较文件夹" : "选择比较文件",
+      title:
+        kind === "folder"
+          ? localize("选择比较文件夹", "比較するフォルダーを選択")
+          : localize("选择比较文件", "比較するファイルを選択"),
       properties: [kind === "folder" ? "openDirectory" : "openFile"],
     });
     if (selected.canceled) return null;
@@ -111,8 +124,17 @@ async function setupIPC() {
     if (
       dialog.showMessageBoxSync(BrowserWindow.fromWebContents(event.sender), {
         type: "warning",
-        message: `整体替换${to}文件：${item.path}？将保留备份。`,
-        buttons: ["取消", "替换"],
+        message: localize(
+          `整体替换${to}文件：${item.path}？将保留备份。`,
+          (from === "left" ? "右側" : "左側") +
+            "のファイル「" +
+            item.path +
+            "」を丸ごと置き換えますか？バックアップを保存します。",
+        ),
+        buttons: [
+          localize("取消", "キャンセル"),
+          localize("替换", "置き換える"),
+        ],
         defaultId: 0,
       }) === 0
     )
@@ -120,6 +142,9 @@ async function setupIPC() {
     return workspace.adoptFile(reportId, itemKey, from);
   });
   handle("get-report", (id) => workspace.getReport(id));
+  handle("get-item", ({ reportId, itemKey }) =>
+    workspace.getItem(reportId, itemKey),
+  );
   handle("open-document", ({ reportId, itemKey }) =>
     workspace.open(reportId, itemKey),
   );
@@ -163,7 +188,7 @@ async function setupIPC() {
     return true;
   });
   handle("open-diff", async ({ reportId, itemKey, folderKey }) => {
-    workspace.getReport(reportId);
+    workspace.session(reportId);
     await createWindow({
       view: "diff",
       report: reportId,
@@ -172,34 +197,40 @@ async function setupIPC() {
     });
     return true;
   });
-  handle("cancel", () => {
-    activeWorker?.terminate();
-    return true;
+  handle("cancel", async (reportId) => {
+    const stopped = tasks.cancel(reportId);
+    await stopped;
+    return !!stopped;
   });
-  handle("export-report", async ({ id, format }) => {
+  handle("export-report", async (options, event) => {
+    const { format, layout = "combined" } = options;
     if (!["html", "xlsx"].includes(format)) throw new Error("不支持的导出格式");
-    const exportReport = workspace.getReport(id);
-    const selected = await dialog.showSaveDialog(window, {
-      title: "导出比较报告",
-      defaultPath: `wiiMerge-${new Date().toISOString().slice(0, 10)}.${format}`,
-      filters: [
-        {
-          name: format === "html" ? "HTML 报告" : "Excel 工作簿",
-          extensions: [format],
-        },
-      ],
-    });
-    if (selected.canceled) return null;
-    const content = await execute({
-      action: "export",
-      report: exportReport,
-      format,
-    });
-    await fs.writeFile(
-      selected.filePath,
-      typeof content === "string" ? content : Buffer.from(content),
+    if (!["combined", "per-file"].includes(layout))
+      throw new Error("不支持的报告布局");
+    const selected = await dialog.showSaveDialog(
+      BrowserWindow.fromWebContents(event.sender),
+      {
+        title:
+          layout === "per-file" && format === "html"
+            ? localize(
+                "保存一览页并在同级目录创建明细文件夹",
+                "一覧と詳細フォルダーを同じ場所に保存",
+              )
+            : localize("导出比较报告", "比較レポートをエクスポート"),
+        defaultPath: reportFilename(format),
+        filters: [
+          {
+            name:
+              format === "html"
+                ? localize("HTML 报告", "HTML レポート")
+                : localize("Excel 工作簿", "Excel ブック"),
+            extensions: [format],
+          },
+        ],
+      },
     );
-    return selected.filePath;
+    if (selected.canceled) return null;
+    return workspace.exportReport(options, selected.filePath);
   });
   handle("load-rules", async () => {
     try {
@@ -219,9 +250,11 @@ async function setupIPC() {
   });
   handle("import-rules", async () => {
     const selected = await dialog.showOpenDialog(window, {
-      title: "导入比较规则",
+      title: localize("导入比较规则", "比較ルールをインポート"),
       properties: ["openFile"],
-      filters: [{ name: "JSON 规则", extensions: ["json"] }],
+      filters: [
+        { name: localize("JSON 规则", "JSON ルール"), extensions: ["json"] },
+      ],
     });
     if (selected.canceled) return null;
     const stat = await fs.stat(selected.filePaths[0]);
@@ -233,9 +266,11 @@ async function setupIPC() {
   handle("export-rules", async (input) => {
     const rules = validateRules(input);
     const selected = await dialog.showSaveDialog(window, {
-      title: "导出比较规则",
+      title: localize("导出比较规则", "比較ルールをエクスポート"),
       defaultPath: "wiiMerge-rules.json",
-      filters: [{ name: "JSON 规则", extensions: ["json"] }],
+      filters: [
+        { name: localize("JSON 规则", "JSON ルール"), extensions: ["json"] },
+      ],
     });
     if (selected.canceled) return null;
     await fs.writeFile(selected.filePath, JSON.stringify(rules, null, 2), {
@@ -283,7 +318,7 @@ async function createWindow(query = {}) {
     if (created === window) {
       for (const child of BrowserWindow.getAllWindows())
         if (child !== created) child.close();
-      activeWorker?.terminate();
+      tasks.close();
       window = null;
     }
   });
@@ -296,8 +331,11 @@ async function createWindow(query = {}) {
       affected.some((w) => windowDirty.get(w.webContents.id)) &&
       dialog.showMessageBoxSync(created, {
         type: "warning",
-        message: "存在未保存的合并内容，仍要关闭吗？",
-        buttons: ["取消", "关闭"],
+        message: localize(
+          "存在未保存的合并内容，仍要关闭吗？",
+          "未保存のマージ内容があります。閉じてもよろしいですか？",
+        ),
+        buttons: [localize("取消", "キャンセル"), localize("关闭", "閉じる")],
         defaultId: 0,
       }) === 0
     ) {
@@ -314,34 +352,40 @@ async function createWindow(query = {}) {
   else await created.loadFile(path.join(root, "dist/index.html"), { query });
 }
 
+function setupMenu() {
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate([
+      {
+        label: localize("编辑", "編集"),
+        submenu: [
+          { role: "undo", label: localize("撤销", "元に戻す") },
+          { role: "redo", label: localize("重做", "やり直す") },
+          { type: "separator" },
+          { role: "cut", label: localize("剪切", "切り取り") },
+          { role: "copy", label: localize("复制", "コピー") },
+          { role: "paste", label: localize("粘贴", "貼り付け") },
+          { role: "selectAll", label: localize("全选", "すべて選択") },
+        ],
+      },
+      {
+        label: localize("视图", "表示"),
+        submenu: [
+          { role: "resetZoom", label: localize("实际大小", "実際のサイズ") },
+          { role: "zoomIn", label: localize("放大", "拡大") },
+          { role: "zoomOut", label: localize("缩小", "縮小") },
+          {
+            role: "togglefullscreen",
+            label: localize("全屏", "フルスクリーン"),
+          },
+        ],
+      },
+    ]),
+  );
+}
+
 app
   .whenReady()
   .then(async () => {
-    Menu.setApplicationMenu(
-      Menu.buildFromTemplate([
-        {
-          label: "编辑",
-          submenu: [
-            { role: "undo", label: "撤销" },
-            { role: "redo", label: "重做" },
-            { type: "separator" },
-            { role: "cut", label: "剪切" },
-            { role: "copy", label: "复制" },
-            { role: "paste", label: "粘贴" },
-            { role: "selectAll", label: "全选" },
-          ],
-        },
-        {
-          label: "视图",
-          submenu: [
-            { role: "resetZoom", label: "实际大小" },
-            { role: "zoomIn", label: "放大" },
-            { role: "zoomOut", label: "缩小" },
-            { role: "togglefullscreen", label: "全屏" },
-          ],
-        },
-      ]),
-    );
     session.defaultSession.webRequest.onHeadersReceived((details, callback) =>
       callback({
         responseHeaders: {

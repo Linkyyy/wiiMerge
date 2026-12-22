@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { createHash } from "node:crypto";
 import { readArchive } from "../core/archive.mjs";
 import { compare } from "../core/compare.mjs";
 import { compareExcel } from "../core/excel.mjs";
@@ -12,10 +13,11 @@ import { Workspace } from "../core/workspace.mjs";
 import { zip, temporary, workbook } from "./helpers.mjs";
 
 const member = "WEB-INF/lib/nablarch-core-jdbc-1.4.0.jar";
-async function repeatedWar(first, second) {
+const configJar = (value) => zip({ "config.txt": value });
+function repeatedWar(first, second) {
   return zip([
-    [member, await zip({ "config.txt": first })],
-    [member, await zip({ "config.txt": second })],
+    [member, first],
+    [member, second],
     ["README.txt", "normal file"],
   ]);
 }
@@ -51,17 +53,28 @@ test("ZIP retains duplicate files and coalesces redundant directory records", as
   assert.equal(entries[2].buffer.toString(), "second");
   assert.match(entries[2].displayName, /同名#2/);
 });
-test("duplicate JDBC JAR paths do not abort the WAR and opening selects the exact occurrence", async (t) => {
+test("duplicate JDBC JARs skip the identical occurrence and open the changed one", async (t) => {
+  const stable = await configJar("stable");
   const s = await session(
     t,
-    await repeatedWar("stable", "old-second"),
-    await repeatedWar("stable", "new-second"),
+    await repeatedWar(stable, await configJar("old-second")),
+    await repeatedWar(stable, await configJar("new-second")),
   );
   assert.equal(s.report.summary.total, 3);
   assert.equal(s.report.summary.equal, 2);
   assert.equal(s.report.summary.changed, 1);
   assert.equal(s.report.summary.error, 0);
   assert.equal(s.report.warnings.length, 2);
+  const first = s.report.items.find((i) => i.path === member);
+  assert.equal(first?.type, "archive");
+  assert.equal(first.status, "equal");
+  assert.equal(first.details.kind, "archive");
+  assert.equal(
+    first.details.md5,
+    createHash("md5").update(stable).digest("hex"),
+  );
+  assert.match(first.details.note, /MD5.*未展开/);
+  assert.ok(!s.report.folders.some((f) => f.path === member));
   const second = s.report.items.find((i) => i.path.includes("同名#2"));
   assert.equal(second.status, "changed");
   assert.equal(second.leftArchiveSteps[0].name, member);
@@ -83,7 +96,7 @@ test("duplicate JDBC JAR paths do not abort the WAR and opening selects the exac
   assert.ok(
     exported
       .getWorksheet("文件清单")
-      .getColumn(10)
+      .getColumn(11)
       .values.some((value) => String(value).includes("第 2 项")),
   );
   assert.match(doc.sides.left.label, /同名#2/);
@@ -94,17 +107,14 @@ test("duplicate JDBC JAR paths do not abort the WAR and opening selects the exac
   await s.workspace.save(doc.id, "right", target);
   assert.equal(await fs.readFile(target, "utf8"), "old-second");
   assert.deepEqual(await fs.readFile(s.right), original);
-  const first = s.report.items.find(
-    (i) => i.path.endsWith("config.txt") && !i.path.includes("同名#2"),
-  );
-  assert.equal((await s.workspace.open(s.report.id, first.key)).left, "stable");
 });
 test("extra identical occurrences are reported as real additions/removals instead of silently dropped", async (t) => {
+  const same = await configJar("same");
   const one = await zip([
-    [member, await zip({ "config.txt": "same" })],
+    [member, same],
     ["README.txt", "normal file"],
   ]);
-  const s = await session(t, await repeatedWar("same", "same"), one);
+  const s = await session(t, await repeatedWar(same, same), one);
   assert.equal(s.report.summary.equal, 2);
   assert.equal(s.report.summary.removed, 1);
   assert.equal(s.report.summary.error, 0);
@@ -119,15 +129,16 @@ test("extra identical occurrences are reported as real additions/removals instea
 });
 
 test("opening an occurrence rejects an archive replaced after comparison", async (t) => {
+  const stable = await configJar("stable");
   const s = await session(
     t,
-    await repeatedWar("stable", "old-second"),
-    await repeatedWar("stable", "new-second"),
+    await repeatedWar(stable, await configJar("old-second")),
+    await repeatedWar(stable, await configJar("new-second")),
   );
   const second = s.report.items.find((i) => i.duplicateVariant);
   await fs.writeFile(
     s.left,
-    await repeatedWar("stable", "externally-replaced"),
+    await repeatedWar(stable, await configJar("externally-replaced")),
   );
   await assert.rejects(
     s.workspace.open(s.report.id, second.key),
@@ -175,6 +186,8 @@ test("path replacement rules still pair duplicate archive occurrences and reject
   const root = await temporary(t),
     left = path.join(root, "a.zip"),
     right = path.join(root, "b.zip");
+  const first = await zip({ "a.txt": "first" });
+  const second = await zip({ "a.txt": "second" });
   for (const [file, version] of [
     [left, 1],
     [right, 2],
@@ -182,8 +195,8 @@ test("path replacement rules still pair duplicate archive occurrences and reject
     await fs.writeFile(
       file,
       await zip([
-        [`app-v${version}.jar`, await zip({ "a.txt": "first" })],
-        [`app-v${version}.jar`, await zip({ "a.txt": "second" })],
+        [`app-v${version}.jar`, first],
+        [`app-v${version}.jar`, second],
       ]),
     );
   const report = await compare({
@@ -194,6 +207,7 @@ test("path replacement rules still pair duplicate archive occurrences and reject
   });
   assert.equal(report.summary.equal, 2);
   assert.equal(report.summary.error, 0);
+  assert.ok(report.items.every((item) => item.path.endsWith("!/a.txt")));
   await fs.writeFile(left, await zip({ "A.txt": "a", "a.txt": "b" }));
   await assert.rejects(
     compare({ mode: "files", left, right, rules: { pathIgnoreCase: true } }),

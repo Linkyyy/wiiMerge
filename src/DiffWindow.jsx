@@ -1,12 +1,16 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   Archive,
   ArrowLeft,
   ArrowRight,
-  Download,
   FileText,
   LoaderCircle,
-  Plus,
   RotateCcw,
   Save,
   X,
@@ -26,21 +30,27 @@ import {
   PopupMenu,
   ToolButton,
   ToolbarSlot,
+  useToast,
 } from "./WorkspaceControls.jsx";
+import ReportExport, { useReportExport } from "./ReportExport.jsx";
 import Titlebar from "./Titlebar.jsx";
 import FolderOverview from "./FolderOverview.jsx";
-import { Detail, CharacterDiff } from "./App.jsx";
+import ReadOnlyDetail, { CharacterDiff } from "./ReadOnlyDetail.jsx";
 import VersionDetail from "./VersionDetail.jsx";
-import { VERSION_LABELS } from "../core/inputs.mjs";
+import { VERSION_LABELS, mixedClass } from "../core/inputs.mjs";
 import { adoptHunk, textModel } from "../core/hunks.mjs";
 import { textNavigation } from "../core/navigation.mjs";
 import DiffMap from "./DiffMap.jsx";
 import ArchiveWarnings from "./ArchiveWarnings.jsx";
 import useDiffViewport from "./useDiffViewport.js";
+import { useMapSelection, useRowWindow } from "./useMapSelection.js";
+import { t, useLanguage } from "./i18n.js";
+import "./diff-language.css";
 
 const api = window.wiiMerge;
 const base = (p) => p.split(/[\\/]/).pop();
 export default function DiffWindow() {
+  useLanguage();
   const query = new URLSearchParams(location.search),
     reportId = query.get("report"),
     initial = query.get("item");
@@ -50,13 +60,12 @@ export default function DiffWindow() {
         id: "overview",
         type: "archive",
         folderKey: query.get("folder") || null,
-        name: "差分一览",
       },
     ]),
     [active, setActive] = useState("overview"),
     [docs, setDocs] = useState({}),
     [error, setError] = useState(""),
-    [message, setMessage] = useState(""),
+    [message, setMessage] = useToast(),
     [busy, setBusy] = useState(false),
     [filter, setFilter] = useState("all"),
     [toolbarHost, setToolbarHost] = useState(null),
@@ -64,8 +73,7 @@ export default function DiffWindow() {
     [showTextNavigation, setShowTextNavigation] = useState(false),
     [panel, setPanel] = useState(null),
     [tabContext, setTabContext] = useState(null);
-  const docsRef = useRef(docs);
-  docsRef.current = docs;
+  const pendingPreviews = useRef(new Map());
   const dirty = Object.values(docs).some(
     (d) => d.left !== d.savedLeft || d.right !== d.savedRight,
   );
@@ -73,36 +81,65 @@ export default function DiffWindow() {
     api?.setDirty?.(dirty);
   }, [dirty]);
   useEffect(() => {
-    let alive = true;
+    let alive = true,
+      initialized = false;
+    const update = (next) => {
+      if (!alive) return;
+      setReport(next);
+      if (!initialized && initial) {
+        const first = next.items.find((i) => i.key === initial);
+        if (first) openItem(first);
+      }
+      initialized = true;
+    };
+    const off = api.onProgress((v) => {
+      if (v.reportUpdated?.id === reportId) update(v.reportUpdated);
+    });
     api
       .getReport(reportId)
-      .then((r) => {
-        if (alive) {
-          setReport(r);
-          const item = r.items.find((i) => i.key === initial);
-          if (item) openItem(item);
-        }
+      .then((next) => {
+        // A save broadcast can arrive while the initial snapshot is in flight.
+        if (!initialized) update(next);
       })
-      .catch((e) => setError(e.message));
-    const off = api.onProgress((v) => {
-      if (v.reportUpdated?.id === reportId) setReport(v.reportUpdated);
-    });
+      .catch((e) => {
+        if (alive && !initialized) setError(e.message);
+      });
     return () => {
       alive = false;
       off();
     };
-  }, []);
+  }, [reportId, initial]);
   const tab = tabs.find((t) => t.id === active) || tabs[0];
-  const item = report?.items.find((i) => i.key === tab.itemKey);
+  const entry = useMemo(
+    () => tab.itemKey && report?.items.find((i) => i.key === tab.itemKey),
+    [report, tab.itemKey],
+  );
   const multiple = !!report?.paths;
+  const doc = docs[tab.itemKey];
+  const { item, loading, loadError, retry } = useSelectedItem(
+    reportId,
+    entry,
+    doc,
+    setDocs,
+  );
   const mixedExcel =
     item?.type === "excel" &&
     item.leftPath &&
     item.rightPath &&
     item.leftPath.split(".").pop().toLowerCase() !==
       item.rightPath.split(".").pop().toLowerCase();
-  const doc = docs[tab.itemKey];
-  async function openItem(i) {
+  const canAdopt = (from, to) =>
+    !busy &&
+    !loading &&
+    !loadError &&
+    !mixedExcel &&
+    !mixedClass(item) &&
+    !item.error &&
+    item.type !== "directory" &&
+    !!item[from + "Path"] &&
+    !item[to + "ArchiveSteps"]?.length &&
+    (item[to + "Path"] || !item[from + "ArchiveSteps"]?.length);
+  function openItem(i) {
     const id = "file:" + i.key;
     const versions = (i.rightArchiveSteps || i.leftArchiveSteps || [])
       .slice(0, -1)
@@ -117,19 +154,6 @@ export default function DiffWindow() {
     );
     setActive(id);
     setError("");
-    if (
-      !i.versions &&
-      i.type === "text" &&
-      !i.error &&
-      !docsRef.current[i.key]
-    ) {
-      try {
-        const d = await api.openDocument(reportId, i.key);
-        setDocs((ds) => ({ ...ds, [i.key]: d }));
-      } catch (e) {
-        setError(e.message);
-      }
-    }
   }
   function openArchive(folder) {
     const id = "archive:" + folder.key;
@@ -152,37 +176,36 @@ export default function DiffWindow() {
     setTabs((ts) => ts.map((t) => (t.id === tab.id ? { ...t, folderKey } : t)));
   }
   function change(d) {
+    // An undo back to the saved text may need to replace an earlier preview.
+    pendingPreviews.current.set(d.itemKey, d);
     setDocs((ds) => ({ ...ds, [d.itemKey]: d }));
   }
-  async function flush() {
-    for (const d of Object.values(docsRef.current))
-      await api.previewDocument(d.id, d.left, d.right);
+  async function preview(d) {
+    await api.previewDocument(d.id, d.left, d.right);
+    if (pendingPreviews.current.get(d.itemKey) === d)
+      pendingPreviews.current.delete(d.itemKey);
+  }
+  async function flush(itemKey) {
+    for (const d of pendingPreviews.current.values())
+      if (itemKey === undefined || d.itemKey === itemKey) await preview(d);
   }
   async function save(d, side, as = false) {
     setBusy(true);
     setError("");
     try {
-      await api.previewDocument(d.id, d.left, d.right);
+      await preview(d);
       const result = await api.saveDocument(d.id, side, as);
       if (result) {
-        change(result.document);
+        setDocs((ds) => ({ ...ds, [d.itemKey]: result.document }));
         setMessage(
-          `已保存：${result.path}${result.backup ? "（已保留原文件备份）" : ""}`,
+          t(
+            result.backup
+              ? "已保存：{path}（已保留原文件备份）"
+              : "已保存：{path}",
+            { path: result.path },
+          ),
         );
       }
-    } catch (e) {
-      setError(e.message);
-    } finally {
-      setBusy(false);
-    }
-  }
-  async function exportAll(format) {
-    setBusy(true);
-    setError("");
-    try {
-      await flush();
-      const file = await api.exportReport(reportId, format);
-      if (file) setMessage("已导出差分一览和全部文件明细：" + file);
     } catch (e) {
       setError(e.message);
     } finally {
@@ -195,7 +218,8 @@ export default function DiffWindow() {
     try {
       await flush();
       const result = await api.adoptFile(reportId, item.key, from);
-      if (result) setMessage("已整体替换并保留备份：" + result.path);
+      if (result)
+        setMessage(t("已整体替换并保留备份：{path}", { path: result.path }));
     } catch (e) {
       setError(e.message);
     } finally {
@@ -238,79 +262,90 @@ export default function DiffWindow() {
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, [tabs, active, multiple]);
+  const exportActions = useReportExport({
+    report,
+    item,
+    disabled: busy || loading,
+    setBusy,
+    setMessage,
+    setError,
+    beforeExport: flush,
+    dirty,
+  });
   if (!report)
     return (
       <div className="diff-window">
-        <Titlebar title="wiiMerge · 差分" />
+        <Titlebar title={t("wiiMerge · 差分")} />
         <div className="detail-empty">
-          {error || <LoaderCircle className="spin" />}
+          {error ? t(error) : <LoaderCircle className="spin" />}
         </div>
       </div>
     );
+  const panelTitle =
+    panel === "info"
+      ? t("比较信息")
+      : panel === "warnings"
+        ? t("归档提示")
+        : t("快捷键");
+  const summary = report.objectSummary || report.summary;
+  const pasted = report.mode === "text";
   return (
     <div className="diff-window compact-workspace">
-      <Titlebar title="wiiMerge · 差分工作区" compact>
+      <Titlebar title={t("wiiMerge · 差分工作区")} compact>
         <ActionMenu
           icon={Menu}
-          label="工作区菜单"
+          label={t("工作区菜单")}
           items={[
             {
-              label: "差分一览",
+              label: t("差分一览"),
               icon: Archive,
               action: () => setActive("overview"),
             },
             { separator: true },
-            {
-              label: "HTML 报告",
-              icon: Download,
-              disabled: busy,
-              action: () => exportAll("html"),
-            },
-            {
-              label: "Excel 报告",
-              icon: Download,
-              disabled: busy,
-              action: () => exportAll("xlsx"),
-            },
+            ...exportActions.shortcuts,
             { separator: true },
             ...(!multiple
               ? [
                   {
-                    label: "显示差分导航",
+                    label: t("显示差分导航"),
                     checked: showNavigation,
                     shortcut: "Ctrl+B",
                     action: () => setShowNavigation((v) => !v),
                   },
                   {
-                    label: "显示文字导航",
+                    label: t("显示文字导航"),
                     checked: showTextNavigation,
                     action: () => setShowTextNavigation((v) => !v),
                   },
                 ]
               : []),
-            { label: "比较信息", icon: Info, action: () => setPanel("info") },
             {
-              label: "归档提示",
+              label: t("比较信息"),
+              icon: Info,
+              action: () => setPanel("info"),
+            },
+            {
+              label: t("归档提示"),
               icon: CircleAlert,
               disabled: !report.warnings?.length && !item?.warnings?.length,
               action: () => setPanel("warnings"),
             },
             {
-              label: "快捷键",
+              label: t("快捷键"),
               icon: Keyboard,
               shortcut: "F1",
               action: () => setPanel("shortcuts"),
             },
             { separator: true },
             {
-              label: "关闭当前标签",
+              label: t("关闭当前标签"),
               icon: X,
               disabled: active === "overview",
               shortcut: "Ctrl+W",
               action: () => closeTab(),
             },
             {
-              label: "关闭其他标签",
+              label: t("关闭其他标签"),
               disabled: tabs.length < 2,
               action: () =>
                 setTabs((ts) =>
@@ -322,76 +357,86 @@ export default function DiffWindow() {
         <div
           className="document-tabs"
           role="tablist"
-          aria-label="差分工作区标签"
+          aria-label={t("差分工作区标签")}
         >
-          {tabs.map((t) => (
-            <div
-              key={t.id}
-              className={active === t.id ? "active" : ""}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                setTabContext({
-                  id: t.id,
-                  anchor: {
-                    x: e.clientX,
-                    y: e.clientY,
-                    focus: e.currentTarget.querySelector("button"),
-                  },
-                });
-                setPanel(null);
-              }}
-            >
-              <button
-                role="tab"
-                aria-selected={active === t.id}
-                tabIndex={active === t.id ? 0 : -1}
-                title={
-                  t.path ||
-                  report.folders?.find((f) => f.key === t.folderKey)?.path ||
-                  t.name
-                }
-                onClick={() => setActive(t.id)}
+          {tabs.map((tab) => {
+            const name =
+              tab.id === "overview"
+                ? t("差分一览")
+                : pasted && tab.type === "file"
+                  ? t("文本比较")
+                  : tab.name;
+            return (
+              <div
+                key={tab.id}
+                className={active === tab.id ? "active" : ""}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setTabContext({
+                    id: tab.id,
+                    anchor: {
+                      x: e.clientX,
+                      y: e.clientY,
+                      focus: e.currentTarget.querySelector("button"),
+                    },
+                  });
+                  setPanel(null);
+                }}
               >
-                {t.type === "archive" ? (
-                  <Archive size={14} />
-                ) : (
-                  <FileText size={14} />
-                )}
-                <span>{t.name}</span>
-                {docs[t.itemKey] &&
-                  (docs[t.itemKey].left !== docs[t.itemKey].savedLeft ||
-                    docs[t.itemKey].right !== docs[t.itemKey].savedRight) && (
-                    <i className="tab-dirty" aria-label="未保存" />
-                  )}
-              </button>
-              {t.id !== "overview" && (
                 <button
-                  aria-label={`关闭 ${t.name}`}
-                  title="关闭标签 (Ctrl+W)"
-                  onClick={() => closeTab(t.id)}
+                  role="tab"
+                  aria-selected={active === tab.id}
+                  tabIndex={active === tab.id ? 0 : -1}
+                  title={
+                    (pasted ? undefined : tab.path) ||
+                    report.folders?.find((f) => f.key === tab.folderKey)
+                      ?.path ||
+                    name
+                  }
+                  onClick={() => setActive(tab.id)}
                 >
-                  <X size={12} />
+                  {tab.type === "archive" ? (
+                    <Archive size={14} />
+                  ) : (
+                    <FileText size={14} />
+                  )}
+                  <span>{name}</span>
+                  {docs[tab.itemKey] &&
+                    (docs[tab.itemKey].left !== docs[tab.itemKey].savedLeft ||
+                      docs[tab.itemKey].right !==
+                        docs[tab.itemKey].savedRight) && (
+                      <i className="tab-dirty" aria-label={t("未保存")} />
+                    )}
                 </button>
-              )}
-            </div>
-          ))}
+                {tab.id !== "overview" && (
+                  <button
+                    aria-label={t("关闭 {name}", { name })}
+                    title={t("关闭标签 (Ctrl+W)")}
+                    onClick={() => closeTab(tab.id)}
+                  >
+                    <X size={12} />
+                  </button>
+                )}
+              </div>
+            );
+          })}
         </div>
       </Titlebar>
       {tabContext && (
         <PopupMenu
           anchor={tabContext.anchor}
-          label="标签快捷菜单"
+          label={t("标签快捷菜单")}
           onClose={() => setTabContext(null)}
           items={[
             {
-              label: "关闭标签",
+              label: t("关闭标签"),
               icon: X,
               shortcut: "Ctrl+W",
               disabled: tabContext.id === "overview",
               action: () => closeTab(tabContext.id),
             },
             {
-              label: "关闭其他标签",
+              label: t("关闭其他标签"),
               disabled: tabs.length < 2,
               action: () => {
                 setActive(tabContext.id);
@@ -404,7 +449,7 @@ export default function DiffWindow() {
             },
             { separator: true },
             {
-              label: "返回差分一览",
+              label: t("返回差分一览"),
               icon: Archive,
               action: () => setActive("overview"),
             },
@@ -414,84 +459,63 @@ export default function DiffWindow() {
       <div
         className="workspace-commandbar"
         role="toolbar"
-        aria-label="差分操作"
+        aria-label={t("差分操作")}
       >
         <div className="workspace-active-tools" ref={setToolbarHost} />
         <div className="workspace-common-tools">
-          {!multiple && item && item.type !== "text" && (
+          {!multiple && item && !["text", "archive"].includes(item.type) && (
             <>
               <ToolButton
                 icon={ArrowRight}
-                label="整文件使用左边"
-                disabled={
-                  busy ||
-                  mixedExcel ||
-                  !!item.error ||
-                  item.type === "directory"
-                }
+                label={t("整文件使用左边")}
+                disabled={!canAdopt("left", "right")}
                 onClick={() => adoptWhole("left")}
               />
               <ToolButton
                 icon={ArrowLeft}
-                label="整文件使用右边"
-                disabled={
-                  busy ||
-                  mixedExcel ||
-                  !!item.error ||
-                  item.type === "directory"
-                }
+                label={t("整文件使用右边")}
+                disabled={!canAdopt("right", "left")}
                 onClick={() => adoptWhole("right")}
               />
             </>
           )}
           {!multiple &&
             tab.type === "file" &&
-            ["text", "excel"].includes(item?.type) && (
+            (doc || ["text", "excel"].includes(item?.details?.kind)) && (
               <ToolButton
                 icon={showNavigation ? PanelLeftClose : PanelLeftOpen}
-                label={showNavigation ? "隐藏差分导航" : "显示差分导航"}
+                label={showNavigation ? t("隐藏差分导航") : t("显示差分导航")}
                 shortcut="Ctrl+B"
                 active={showNavigation}
                 onClick={() => setShowNavigation((v) => !v)}
               />
             )}
-          <ActionMenu
-            icon={Download}
-            label="导出报告"
-            items={[
-              {
-                label: "HTML 报告",
-                disabled: busy,
-                action: () => exportAll("html"),
-              },
-              {
-                label: "Excel 报告",
-                disabled: busy,
-                action: () => exportAll("xlsx"),
-              },
-            ]}
-          />
+          <ReportExport actions={exportActions} />
           {!!(report.warnings?.length || item?.warnings?.length) && (
             <ToolButton
               icon={CircleAlert}
-              label="归档提示"
+              label={t("归档提示")}
               onClick={() => setPanel("warnings")}
             />
           )}
           <ToolButton
             icon={Info}
-            label="比较信息"
+            label={t("比较信息")}
             onClick={() => setPanel("info")}
           />
           {dirty && (
             <i
               className="workspace-dirty"
-              title="含未保存的合并内容"
-              aria-label="含未保存改动"
+              title={t("含未保存的合并内容")}
+              aria-label={t("含未保存改动")}
             />
           )}
           {busy && (
-            <LoaderCircle size={14} className="spin" aria-label="正在处理" />
+            <LoaderCircle
+              size={14}
+              className="spin"
+              aria-label={t("正在处理")}
+            />
           )}
         </div>
       </div>
@@ -499,25 +523,13 @@ export default function DiffWindow() {
         <div
           className="workspace-info-panel"
           role="dialog"
-          aria-label={
-            panel === "info"
-              ? "比较信息"
-              : panel === "warnings"
-                ? "归档提示"
-                : "快捷键"
-          }
+          aria-label={panelTitle}
         >
           <div className="workspace-panel-heading">
-            <b>
-              {panel === "info"
-                ? "比较信息"
-                : panel === "warnings"
-                  ? "归档提示"
-                  : "快捷键"}
-            </b>
+            <b>{panelTitle}</b>
             <ToolButton
               icon={X}
-              label="关闭信息面板"
+              label={t("关闭信息面板")}
               onClick={() => setPanel(null)}
             />
           </div>
@@ -527,42 +539,54 @@ export default function DiffWindow() {
                 {multiple ? (
                   report.paths.map((filename, i) => (
                     <React.Fragment key={VERSION_LABELS[i]}>
-                      <dt>版本 {VERSION_LABELS[i]}</dt>
+                      <dt>{t("版本 {label}", { label: VERSION_LABELS[i] })}</dt>
                       <dd>{filename}</dd>
                       {item && (
                         <>
-                          <dt>当前文件</dt>
-                          <dd>{item.versions[i]?.path ?? "不存在"}</dd>
+                          <dt>{t("当前文件")}</dt>
+                          <dd>{item.versions[i]?.path ?? t("不存在")}</dd>
                         </>
                       )}
                     </React.Fragment>
                   ))
                 ) : (
                   <>
-                    <dt>左侧</dt>
-                    <dd>{report.leftLabel}</dd>
-                    <dt>右侧</dt>
-                    <dd>{report.rightLabel}</dd>
-                    <dt>当前左侧文件</dt>
-                    <dd>{item?.leftPath || "—"}</dd>
-                    <dt>当前右侧文件</dt>
-                    <dd>{item?.rightPath || "—"}</dd>
+                    <dt>{t("左侧")}</dt>
+                    <dd>{pasted ? t(report.leftLabel) : report.leftLabel}</dd>
+                    <dt>{t("右侧")}</dt>
+                    <dd>{pasted ? t(report.rightLabel) : report.rightLabel}</dd>
+                    <dt>{t("当前左侧文件")}</dt>
+                    <dd>
+                      {pasted && item
+                        ? t(item.leftPath)
+                        : item?.leftPath || "—"}
+                    </dd>
+                    <dt>{t("当前右侧文件")}</dt>
+                    <dd>
+                      {pasted && item
+                        ? t(item.rightPath)
+                        : item?.rightPath || "—"}
+                    </dd>
                   </>
                 )}
-                <dt>比较对象</dt>
+                <dt>{t("比较对象")}</dt>
                 <dd>
-                  {(report.objectSummary || report.summary).total} 项 · 错误{" "}
-                  {(report.objectSummary || report.summary).error} 项
+                  {t("{total} 项 · 错误 {errors} 项", {
+                    total: summary.total,
+                    errors: summary.error,
+                  })}
                 </dd>
               </dl>
               <details>
-                <summary>比较规则</summary>
+                <summary>{t("比较规则")}</summary>
                 <pre>{JSON.stringify(report.rules, null, 2)}</pre>
               </details>
               {multiple ? (
-                <p>多路比较支持查看和导出差分。</p>
+                <p>{t("多路比较支持查看和导出差分。")}</p>
               ) : (
-                <p>保存会检查外部修改并保留备份；归档内容通过另存为保存。</p>
+                <p>
+                  {t("保存会检查外部修改并保留备份；归档内容通过另存为保存。")}
+                </p>
               )}
             </>
           ) : panel === "warnings" ? (
@@ -573,25 +597,25 @@ export default function DiffWindow() {
           ) : (
             <dl className="shortcut-list">
               <dt>F7 / Shift+F7</dt>
-              <dd>下一处 / 上一处差异</dd>
+              <dd>{t("下一处 / 上一处差异")}</dd>
               {!multiple && (
                 <>
                   <dt>Alt+→ / Alt+←</dt>
-                  <dd>使用左边 / 使用右边</dd>
+                  <dd>{t("使用左边 / 使用右边")}</dd>
                   <dt>Ctrl+S</dt>
-                  <dd>保存当前选中侧</dd>
+                  <dd>{t("保存当前选中侧")}</dd>
                   <dt>Ctrl+Shift+S</dt>
-                  <dd>当前侧另存为</dd>
+                  <dd>{t("当前侧另存为")}</dd>
                   <dt>Ctrl+B</dt>
-                  <dd>显示 / 隐藏差分导航</dd>
+                  <dd>{t("显示 / 隐藏差分导航")}</dd>
                 </>
               )}
               <dt>Ctrl+Tab</dt>
-              <dd>下一个标签（加 Shift 反向）</dd>
+              <dd>{t("下一个标签（加 Shift 反向）")}</dd>
               <dt>Ctrl+W</dt>
-              <dd>关闭当前标签</dd>
+              <dd>{t("关闭当前标签")}</dd>
               <dt>F1</dt>
-              <dd>快捷键说明</dd>
+              <dd>{t("快捷键说明")}</dd>
             </dl>
           )}
         </div>
@@ -601,8 +625,9 @@ export default function DiffWindow() {
           className={`notice ${error ? "error-notice" : ""}`}
           role={error ? "alert" : "status"}
         >
-          {error || message}
+          {error ? t(error) : message}
           <button
+            aria-label={t("关闭通知")}
             onClick={() => {
               setError("");
               setMessage("");
@@ -628,10 +653,26 @@ export default function DiffWindow() {
               onFilter={setFilter}
             />
           </div>
-        ) : item?.type === "text" && doc ? (
+        ) : loading ? (
+          <div className="detail-empty" role="status">
+            <LoaderCircle size={20} className="spin" />
+            {t("正在读取差分明细…")}
+          </div>
+        ) : loadError || !item ? (
+          <div className="detail-empty error-detail" role="alert">
+            <CircleAlert size={32} />
+            <p>{t(loadError || "该文件已不在当前比较结果中。")}</p>
+            {loadError && (
+              <button className="button secondary" onClick={retry}>
+                {t("重试")}
+              </button>
+            )}
+          </div>
+        ) : item.type === "text" && doc ? (
           <TextEditor
             key={doc.id}
             doc={doc}
+            pasted={pasted}
             change={change}
             save={save}
             busy={busy}
@@ -642,23 +683,21 @@ export default function DiffWindow() {
         ) : (
           <div className="readonly-document">
             <div className="detail-panel">
-              {item &&
-                (multiple ? (
-                  <VersionDetail
-                    key={item.key}
-                    item={item}
-                    toolbarHost={toolbarHost}
-                  />
-                ) : (
-                  <Detail
-                    key={item.key}
-                    item={item}
-                    compact
-                    toolbarHost={toolbarHost}
-                    showNavigation={showNavigation}
-                    showTextNavigation={showTextNavigation}
-                  />
-                ))}
+              {multiple ? (
+                <VersionDetail
+                  key={item.key}
+                  item={item}
+                  toolbarHost={toolbarHost}
+                />
+              ) : (
+                <ReadOnlyDetail
+                  key={item.key}
+                  item={item}
+                  toolbarHost={toolbarHost}
+                  showNavigation={showNavigation}
+                  showTextNavigation={showTextNavigation}
+                />
+              )}
             </div>
           </div>
         )}
@@ -667,8 +706,58 @@ export default function DiffWindow() {
   );
 }
 
+// A summary object belongs to one specific report snapshot. Keying the
+// selection by its identity prevents a late response from replacing a new
+// selection or reusing detail rows after a refresh with the same file key.
+function useSelectedItem(reportId, entry, doc, setDocs) {
+  const [result, setResult] = useState(null);
+  const pending = useRef(new WeakMap());
+  const current = result?.entry === entry ? result : null;
+  const edit = entry?.type === "text" && !entry.versions;
+  const loading =
+    !current && !entry?.error && (edit ? !doc : entry?.needsDetails);
+
+  useEffect(() => {
+    if (!loading) return;
+    let active = true;
+    // A tab can be selected again while its first IPC request is pending.
+    const requests = pending.current;
+    if (!requests.has(entry)) {
+      const operation = edit
+        ? api.openDocument(reportId, entry.key)
+        : api.getItem(reportId, entry.key);
+      requests.set(
+        entry,
+        operation.finally(() => requests.delete(entry)),
+      );
+    }
+    requests
+      .get(entry)
+      .then((data) => {
+        if (!active) return;
+        if (edit) setDocs((previous) => ({ ...previous, [entry.key]: data }));
+        else setResult({ entry, item: data });
+      })
+      .catch((e) => {
+        if (active)
+          setResult({ entry, error: e.message || "无法读取差分明细。" });
+      });
+    return () => {
+      active = false;
+    };
+  }, [reportId, entry, edit, loading, setDocs]);
+
+  return {
+    item: current?.item ?? entry,
+    loading,
+    loadError: current?.error,
+    retry: () => setResult(null),
+  };
+}
+
 function TextEditor({
   doc,
+  pasted,
   change,
   save,
   busy,
@@ -676,13 +765,12 @@ function TextEditor({
   showNavigation,
   showTextNavigation,
 }) {
-  const [cursor, setCursor] = useState(0),
-    [limit, setLimit] = useState(600),
-    [editing, setEditing] = useState(false),
+  const [editing, setEditing] = useState(false),
     [side, setSide] = useState("right"),
     [history, setHistory] = useState([]),
     [context, setContext] = useState(null);
-  const scroll = useRef(null);
+  const scroll = useRef(null),
+    editors = useRef(null);
   const model = useMemo(() => {
     try {
       return textModel(doc.left, doc.right);
@@ -691,6 +779,27 @@ function TextEditor({
     }
   }, [doc.left, doc.right]);
   const navigation = useMemo(() => textNavigation(model), [model]);
+  const selection = useMapSelection(navigation, 0);
+  const { current, target, jump, step } = selection;
+  const { start, end, previous, more } = useRowWindow(
+    scroll,
+    "data-merge-row",
+    target,
+    target?.position,
+    model.rows.length,
+    600,
+    editing,
+  );
+  useLayoutEffect(() => {
+    if (!editing || !target) return;
+    const row = model.rows[target.position];
+    const inputs = editors.current.querySelectorAll("textarea");
+    [row.leftOffset, row.rightOffset].forEach((offset, i) => {
+      const input = inputs[i];
+      const height = parseFloat(getComputedStyle(input).lineHeight);
+      input.scrollTop = (offset + 0.5) * height - input.clientHeight / 2;
+    });
+  }, [editing, target, model]);
   const positionAt = useMemo(
     () => (index) => {
       const row = model.rows[index];
@@ -714,23 +823,8 @@ function TextEditor({
     leftTotal: navigation.leftTotal,
     rightTotal: navigation.rightTotal,
     mapTotal: navigation.mapTotal,
-    version: `${limit}:${editing}`,
+    version: `${start}:${end}:${editing}`,
   });
-  const current = Math.min(cursor, Math.max(model.hunks.length - 1, 0));
-  function jump(index) {
-    if (!model.hunks.length) return;
-    const n = (index + model.hunks.length) % model.hunks.length;
-    setEditing(false);
-    setCursor(n);
-    setLimit((v) => Math.max(v, model.hunks[n].endRow + 30));
-    setTimeout(
-      () =>
-        scroll.current
-          ?.querySelector(`[data-merge-row="${model.hunks[n].row}"]`)
-          ?.scrollIntoView({ block: "center", behavior: "smooth" }),
-      30,
-    );
-  }
   function adopt(from, index = current) {
     const h = model.hunks[index];
     if (!h) return;
@@ -750,7 +844,7 @@ function TextEditor({
     const key = (e) => {
       if (e.key === "F7") {
         e.preventDefault();
-        jump(current + (e.shiftKey ? -1 : 1));
+        step(e.shiftKey ? -1 : 1);
       } else if (e.altKey && e.key === "ArrowRight") {
         e.preventDefault();
         adopt("left");
@@ -765,23 +859,25 @@ function TextEditor({
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   });
+  const leftLabel = pasted ? t(doc.sides.left.label) : doc.sides.left.label;
+  const rightLabel = pasted ? t(doc.sides.right.label) : doc.sides.right.label;
   const firstRows = new Map(model.hunks.map((h, i) => [h.row, i]));
   return (
     <div className="text-document">
       <ToolbarSlot host={toolbarHost}>
         <ToolButton
           icon={ChevronUp}
-          label="上一处差异"
+          label={t("上一处差异")}
           shortcut="Shift+F7"
           disabled={!model.hunks.length}
-          onClick={() => jump(current - 1)}
+          onClick={() => step(-1)}
         />
         <ToolButton
           icon={ChevronDown}
-          label="下一处差异"
+          label={t("下一处差异")}
           shortcut="F7"
           disabled={!model.hunks.length}
-          onClick={() => jump(current + 1)}
+          onClick={() => step(1)}
         />
         <span className="workspace-tool-count">
           {model.hunks.length ? current + 1 : 0} / {model.hunks.length}
@@ -789,37 +885,45 @@ function TextEditor({
         <span className="workspace-tool-separator" />
         <ToolButton
           icon={ArrowRight}
-          label="使用左边"
+          label={t("使用左边")}
           shortcut="Alt+→"
-          disabled={busy || !model.hunks.length}
+          disabled={busy || current < 0}
           onClick={() => adopt("left")}
         />
         <ToolButton
           icon={ArrowLeft}
-          label="使用右边"
+          label={t("使用右边")}
           shortcut="Alt+←"
-          disabled={busy || !model.hunks.length}
+          disabled={busy || current < 0}
           onClick={() => adopt("right")}
         />
         <ToolButton
           icon={RotateCcw}
-          label="撤销合并"
+          label={t("撤销合并")}
           disabled={busy || !history.length}
           onClick={undo}
         />
         <span className="workspace-tool-separator" />
         <select
           className="workspace-side-select"
-          aria-label="保存目标侧"
+          aria-label={t("保存目标侧")}
           value={side}
           onChange={(e) => setSide(e.target.value)}
         >
-          <option value="left">左侧</option>
-          <option value="right">右侧</option>
+          <option value="left">{t("左侧")}</option>
+          <option value="right">{t("右侧")}</option>
         </select>
         <ToolButton
           icon={Save}
-          label={`${doc.sides[side].writable ? "保存" : "另存"}${side === "left" ? "左侧" : "右侧"}`}
+          label={
+            doc.sides[side].writable
+              ? side === "left"
+                ? t("保存左侧")
+                : t("保存右侧")
+              : side === "left"
+                ? t("另存左侧")
+                : t("另存右侧")
+          }
           shortcut="Ctrl+S"
           disabled={
             busy ||
@@ -830,31 +934,31 @@ function TextEditor({
         />
         <ToolButton
           icon={SquarePen}
-          label={editing ? "查看差分" : "编辑文本"}
+          label={editing ? t("查看差分") : t("编辑文本")}
           active={editing}
           onClick={() => setEditing((v) => !v)}
         />
         <ActionMenu
           icon={MoreHorizontal}
-          label="更多文件操作"
+          label={t("更多文件操作")}
           items={[
             {
-              label: "保存左侧",
+              label: t("保存左侧"),
               disabled: busy,
               action: () => save(doc, "left"),
             },
             {
-              label: "保存右侧",
+              label: t("保存右侧"),
               disabled: busy,
               action: () => save(doc, "right"),
             },
             {
-              label: "左侧另存为",
+              label: t("左侧另存为"),
               disabled: busy,
               action: () => save(doc, "left", true),
             },
             {
-              label: "右侧另存为",
+              label: t("右侧另存为"),
               disabled: busy,
               action: () => save(doc, "right", true),
             },
@@ -864,30 +968,27 @@ function TextEditor({
       {showNavigation && (
         <aside className="hunk-navigation">
           <b>
-            差分导航 <span>{model.hunks.length}</span>
+            {t("差分导航")} <span>{model.hunks.length}</span>
           </b>
           <DiffMap
             navigation={navigation}
-            current={current}
-            onJump={jump}
+            selection={selection}
             viewport={viewport}
           />
           <details className="text-navigation" hidden={!showTextNavigation}>
-            <summary>文本导航</summary>
+            <summary>{t("文本导航")}</summary>
             {model.hunks.map((h, i) => (
               <button
                 className={current === i ? "active" : ""}
                 key={i}
                 onClick={() => jump(i)}
               >
-                <strong>
-                  差分 {i + 1} · 左 {h.leftStart + 1} / 右 {h.rightStart + 1}
-                </strong>
+                <strong>{navigation.ranges[i].label}</strong>
                 <small>
                   {(
                     model.rows[h.row]?.left ||
                     model.rows[h.row]?.right ||
-                    "空行"
+                    t("空行")
                   ).slice(0, 85)}
                 </small>
               </button>
@@ -915,7 +1016,7 @@ function TextEditor({
             : e.target.closest(".right-cell")
               ? "right"
               : side;
-          if (index >= 0) setCursor(index);
+          if (index >= 0) jump(index);
           setSide(targetSide);
           setContext({
             index: index >= 0 ? index : current,
@@ -927,39 +1028,40 @@ function TextEditor({
         {context && (
           <PopupMenu
             anchor={context.anchor}
-            label="文本差分快捷菜单"
+            label={t("文本差分快捷菜单")}
             onClose={() => setContext(null)}
             items={[
               {
-                label: "使用左边",
+                label: t("使用左边"),
                 icon: ArrowRight,
                 shortcut: "Alt+→",
-                disabled: busy || !model.hunks.length,
+                disabled: busy || context.index < 0,
                 action: () => adopt("left", context.index),
               },
               {
-                label: "使用右边",
+                label: t("使用右边"),
                 icon: ArrowLeft,
                 shortcut: "Alt+←",
-                disabled: busy || !model.hunks.length,
+                disabled: busy || context.index < 0,
                 action: () => adopt("right", context.index),
               },
               {
-                label: "撤销合并",
+                label: t("撤销合并"),
                 icon: RotateCcw,
                 disabled: busy || !history.length,
                 action: undo,
               },
               { separator: true },
               {
-                label: `保存${context.side === "left" ? "左侧" : "右侧"}`,
+                label: context.side === "left" ? t("保存左侧") : t("保存右侧"),
                 icon: Save,
                 shortcut: "Ctrl+S",
                 disabled: busy,
                 action: () => save(doc, context.side),
               },
               {
-                label: `${context.side === "left" ? "左侧" : "右侧"}另存为`,
+                label:
+                  context.side === "left" ? t("左侧另存为") : t("右侧另存为"),
                 disabled: busy,
                 action: () => save(doc, context.side, true),
               },
@@ -967,14 +1069,17 @@ function TextEditor({
           />
         )}
         {model.error && (
-          <div className="notice error-notice">{model.error}</div>
+          <div className="notice error-notice">{t(model.error)}</div>
         )}
         {editing ? (
-          <div className="raw-editors">
+          <div className="raw-editors" ref={editors}>
             {["left", "right"].map((s) => (
               <textarea
                 key={s}
-                aria-label={s === "left" ? "编辑左侧文本" : "编辑右侧文本"}
+                aria-label={
+                  s === "left" ? t("编辑左侧文本") : t("编辑右侧文本")
+                }
+                wrap="off"
                 value={doc[s]}
                 spellCheck={false}
                 onFocus={() => setSide(s)}
@@ -984,6 +1089,11 @@ function TextEditor({
           </div>
         ) : (
           <div className="merge-scroll" ref={scroll}>
+            {start > 0 && (
+              <button className="load-more" onClick={previous}>
+                {t("加载前面的行")}
+              </button>
+            )}
             <table className="merge-table">
               <colgroup>
                 <col style={{ width: 42 }} />
@@ -997,13 +1107,13 @@ function TextEditor({
                   <th colSpan={2}>
                     <button
                       className={side === "left" ? "active" : ""}
-                      aria-label="选择左侧为保存目标"
-                      title={doc.sides.left.label}
+                      aria-label={t("选择左侧为保存目标")}
+                      title={leftLabel}
                       onClick={() => setSide("left")}
                     >
-                      A · 左侧{" "}
+                      A · {t("左侧")}{" "}
                       <span>
-                        {base(doc.sides.left.label)} · {doc.sides.left.encoding}
+                        {base(leftLabel)} · {doc.sides.left.encoding}
                       </span>
                     </button>
                   </th>
@@ -1011,91 +1121,93 @@ function TextEditor({
                   <th colSpan={2}>
                     <button
                       className={side === "right" ? "active" : ""}
-                      aria-label="选择右侧为保存目标"
-                      title={doc.sides.right.label}
+                      aria-label={t("选择右侧为保存目标")}
+                      title={rightLabel}
                       onClick={() => setSide("right")}
                     >
-                      B · 右侧{" "}
+                      B · {t("右侧")}{" "}
                       <span>
-                        {base(doc.sides.right.label)} ·{" "}
-                        {doc.sides.right.encoding}
+                        {base(rightLabel)} · {doc.sides.right.encoding}
                       </span>
                     </button>
                   </th>
                 </tr>
               </thead>
               <tbody>
-                {model.rows.slice(0, limit).map((r, i) => (
-                  <tr
-                    key={i}
-                    data-merge-row={i}
-                    className={`${r.status} ${model.hunks[current] && i >= model.hunks[current].row && i < model.hunks[current].endRow ? "current-hunk" : ""}`}
-                  >
-                    <td className="line-number">{r.leftLine}</td>
-                    <td
-                      className={`left-cell ${r.left === null ? "missing" : ""}`}
+                {model.rows.slice(start, end).map((r, offset) => {
+                  const i = start + offset;
+                  return (
+                    <tr
+                      key={i}
+                      data-merge-row={i}
+                      className={`${r.status} ${target?.position === i ? "focused-row" : ""} ${model.hunks[current] && i >= model.hunks[current].row && i < model.hunks[current].endRow ? "current-hunk" : ""}`}
                     >
-                      {r.status === "changed" ? (
-                        <CharacterDiff
-                          left={r.left}
-                          right={r.right}
-                          side="left"
-                        />
-                      ) : (
-                        r.left
-                      )}
-                    </td>
-                    <td className="merge-gutter">
-                      {firstRows.has(i) && (
-                        <>
-                          <button
-                            title="使用左边的这个差分块"
-                            disabled={busy}
-                            onClick={() => adopt("left", firstRows.get(i))}
-                          >
-                            <ArrowRight size={13} />
-                          </button>
-                          <button
-                            title="使用右边的这个差分块"
-                            disabled={busy}
-                            onClick={() => adopt("right", firstRows.get(i))}
-                          >
-                            <ArrowLeft size={13} />
-                          </button>
-                        </>
-                      )}
-                    </td>
-                    <td className="line-number">{r.rightLine}</td>
-                    <td
-                      className={`right-cell ${r.right === null ? "missing" : ""}`}
-                    >
-                      {r.status === "changed" ? (
-                        <CharacterDiff
-                          left={r.left}
-                          right={r.right}
-                          side="right"
-                        />
-                      ) : (
-                        r.right
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                      <td className="line-number">{r.leftLine}</td>
+                      <td
+                        className={`left-cell ${r.left === null ? "missing" : ""}`}
+                      >
+                        {r.status === "changed" ? (
+                          <CharacterDiff
+                            left={r.left}
+                            right={r.right}
+                            side="left"
+                          />
+                        ) : (
+                          r.left
+                        )}
+                      </td>
+                      <td className="merge-gutter">
+                        {firstRows.has(i) && (
+                          <>
+                            <button
+                              title={t("使用左边的这个差分块")}
+                              disabled={busy}
+                              onClick={() => adopt("left", firstRows.get(i))}
+                            >
+                              <ArrowRight size={13} />
+                            </button>
+                            <button
+                              title={t("使用右边的这个差分块")}
+                              disabled={busy}
+                              onClick={() => adopt("right", firstRows.get(i))}
+                            >
+                              <ArrowLeft size={13} />
+                            </button>
+                          </>
+                        )}
+                      </td>
+                      <td className="line-number">{r.rightLine}</td>
+                      <td
+                        className={`right-cell ${r.right === null ? "missing" : ""}`}
+                      >
+                        {r.status === "changed" ? (
+                          <CharacterDiff
+                            left={r.left}
+                            right={r.right}
+                            side="right"
+                          />
+                        ) : (
+                          r.right
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
-            {model.rows.length > limit && (
-              <button
-                className="load-more"
-                onClick={() => setLimit((v) => v + 600)}
-              >
-                继续加载（{limit} / {model.rows.length}）
+            {model.rows.length > end && (
+              <button className="load-more" onClick={more}>
+                {t("继续加载（{end} / {total}）", {
+                  end,
+                  total: model.rows.length,
+                })}
               </button>
             )}
             {!model.hunks.length && (
               <div className="editor-equal">
-                两侧内容一致
+                {t("两侧内容一致")}
                 {doc.left !== doc.savedLeft || doc.right !== doc.savedRight
-                  ? " · 合并改动尚未保存"
+                  ? ` · ${t("合并改动尚未保存")}`
                   : ""}
               </div>
             )}

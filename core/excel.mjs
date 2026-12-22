@@ -44,6 +44,25 @@ async function readWorkbook(buffer, rules) {
   return sheets;
 }
 
+// At most four versions. Share validated read-only maps for identical inputs
+// within this comparison only, since parsing depends on the formula rules.
+async function readWorkbooks(buffers, rules) {
+  const books = [];
+  for (const buffer of buffers) {
+    if (!buffer) {
+      books.push(new Map());
+      continue;
+    }
+    const first = buffers.findIndex(
+      (other) =>
+        other === buffer ||
+        (other?.length === buffer.length && buffer.equals(other)),
+    );
+    books.push(books[first] ?? (await readWorkbook(buffer, rules)));
+  }
+  return books;
+}
+
 function rowExtent(rows) {
   let last = 0;
   for (const row of rows?.keys() || []) last = Math.max(last, row);
@@ -54,7 +73,7 @@ function workbookRowMatcher(rules, normalize) {
   const keys = rules.excelKeyColumns
     ? rules.excelKeyColumns.split(",").map(columnNumber)
     : [];
-  return (rows, sheet) => {
+  function indexRows(rows, sheet) {
     const result = new Map();
     for (const row of rows?.values() ?? []) {
       let key = String(row.number);
@@ -73,14 +92,29 @@ function workbookRowMatcher(rules, normalize) {
       result.set(key, row);
     }
     return result;
+  }
+  return (versions, sheet) => {
+    // Validate keys once per distinct sheet even when all versions match.
+    const indexes = new Map();
+    return versions.map((rows) => {
+      if (!indexes.has(rows)) indexes.set(rows, indexRows(rows, sheet));
+      return indexes.get(rows);
+    });
   };
 }
 
+// All shared rows were already validated by the matcher. Only build the
+// union when there is more than one distinct index to compare.
+function keysToCompare(indexes) {
+  const distinct = new Set(indexes);
+  const keys = new Set();
+  if (distinct.size > 1)
+    for (const index of distinct) for (const key of index.keys()) keys.add(key);
+  return keys;
+}
+
 export async function compareExcel(leftBuffer, rightBuffer, rules) {
-  const left = leftBuffer ? await readWorkbook(leftBuffer, rules) : new Map();
-  const right = rightBuffer
-    ? await readWorkbook(rightBuffer, rules)
-    : new Map();
+  const [left, right] = await readWorkbooks([leftBuffer, rightBuffer], rules);
   const normalize = makeNormalizer(rules),
     align = workbookRowMatcher(rules, normalize),
     keyed = !!rules.excelKeyColumns,
@@ -89,10 +123,13 @@ export async function compareExcel(leftBuffer, rightBuffer, rules) {
   const counts = { added: 0, removed: 0, changed: 0, equal: 0 };
   let totalChanges = 0;
   for (const name of new Set([...left.keys(), ...right.keys()])) {
-    const a = align(left.get(name), name),
-      b = align(right.get(name), name);
+    const [a, b] = align([left.get(name), right.get(name)], name);
     const sheetCounts = { added: 0, removed: 0, changed: 0, equal: 0 };
-    for (const key of new Set([...a.keys(), ...b.keys()])) {
+    if (a === b) {
+      for (const row of a.values()) sheetCounts.equal += row.cells.size;
+      counts.equal += sheetCounts.equal;
+    }
+    for (const key of keysToCompare([a, b])) {
       const l = a.get(key),
         r = b.get(key);
       for (const col of new Set([
@@ -157,9 +194,7 @@ export async function compareExcel(leftBuffer, rightBuffer, rules) {
 }
 
 export async function compareExcelVersions(buffers, rules) {
-  const workbooks = [];
-  for (const buffer of buffers)
-    workbooks.push(buffer ? await readWorkbook(buffer, rules) : new Map());
+  const workbooks = await readWorkbooks(buffers, rules);
   const normalize = makeNormalizer(rules),
     align = workbookRowMatcher(rules, normalize),
     keyed = !!rules.excelKeyColumns,
@@ -168,11 +203,9 @@ export async function compareExcelVersions(buffers, rules) {
   let totalChanges = 0;
   for (const name of new Set(workbooks.flatMap((book) => [...book.keys()]))) {
     const rows = workbooks.map((book) => book.get(name));
-    const aligned = rows.map((version) => align(version, name));
+    const aligned = align(rows, name);
     const start = totalChanges;
-    for (const key of new Set(
-      aligned.flatMap((version) => [...version.keys()]),
-    )) {
+    for (const key of keysToCompare(aligned)) {
       const matched = aligned.map((version) => version.get(key));
       const columns = new Set(
         matched.flatMap((row) => [...(row?.cells.keys() ?? [])]),

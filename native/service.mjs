@@ -2,19 +2,20 @@ import http from "node:http";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { Worker } from "node:worker_threads";
 import { pathToFileURL } from "node:url";
 import { validateRules, DEFAULT_RULES } from "../core/rules.mjs";
+import { createTaskRunner } from "../core/task-runner.mjs";
 import { Workspace } from "../core/workspace.mjs";
 import { authorizedComparison } from "../core/io.mjs";
 
 const json = (response, status, value) => {
+  const payload = JSON.stringify(value);
   response.writeHead(status, {
     "Content-Type": "application/json; charset=utf-8",
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
   });
-  response.end(JSON.stringify(value));
+  response.end(payload);
 };
 const same = (a, b) =>
   typeof a === "string" &&
@@ -34,36 +35,19 @@ export async function createService({
   const allowedPaths = new Set(),
     listeners = new Set();
   const rulesPath = path.join(dataDir, "rules.json");
-  let activeWorker,
-    origin,
+  let origin,
     stopping = false;
 
-  function execute(data) {
-    if (activeWorker) return Promise.reject(new Error("已有任务正在运行"));
-    return new Promise((resolve, reject) => {
-      const worker = new Worker(workerURL, {
-        workerData: data,
-      });
-      activeWorker = worker;
-      let settled = false;
-      const finish = (error, result) => {
-        if (settled) return;
-        settled = true;
-        if (activeWorker === worker) activeWorker = null;
-        worker.terminate();
-        error ? reject(error) : resolve(result);
-      };
-      worker.on("message", (message) => {
-        if (message.type === "result") finish(null, message.value);
-        else if (message.type === "error") finish(new Error(message.message));
-        else if (message.type === "progress")
-          for (const client of listeners)
-            client.write(`data: ${JSON.stringify(message.value)}\n\n`);
-      });
-      worker.on("error", finish);
-      worker.on("exit", () => finish(new Error("任务已取消")));
-    });
+  function broadcast(value) {
+    if (!listeners.size) return;
+    const event = `data: ${JSON.stringify(value)}\n\n`;
+    for (const client of listeners) client.write(event);
   }
+  const {
+    execute,
+    cancel,
+    close: closeTasks,
+  } = createTaskRunner(workerURL, broadcast);
 
   async function body(request) {
     const chunks = [];
@@ -74,10 +58,9 @@ export async function createService({
       ? JSON.parse(Buffer.concat(chunks).toString("utf8"))
       : {};
   }
-  const workspace = new Workspace(execute, dataDir, (report) => {
-    for (const client of listeners)
-      client.write(`data: ${JSON.stringify({ reportUpdated: report })}\n\n`);
-  });
+  const workspace = new Workspace(execute, dataDir, (report) =>
+    broadcast({ reportUpdated: report }),
+  );
 
   const server = http.createServer(async (request, response) => {
     try {
@@ -167,6 +150,20 @@ export async function createService({
           case "/api/report":
             result = workspace.getReport(input.id);
             break;
+          case "/api/item":
+            result = await workspace.getItem(input.reportId, input.itemKey);
+            break;
+          case "/native/read-detail":
+            // The host cannot supply a filesystem path here. Use only the
+            // report and item keys already held by this comparison session.
+            if (input.method === "report")
+              result = workspace.getReport(input.id);
+            else if (input.method === "item")
+              result = await workspace.getItem(input.reportId, input.itemKey);
+            else if (input.method === "open-document")
+              result = await workspace.open(input.reportId, input.itemKey);
+            else throw new Error("不支持的明细操作");
+            break;
           case "/native/report-info":
             result = { id: workspace.session(input.id).report.id };
             break;
@@ -195,10 +192,12 @@ export async function createService({
               input.from,
             );
             break;
-          case "/api/cancel":
-            activeWorker?.terminate();
-            result = true;
+          case "/api/cancel": {
+            const stopped = cancel(input.reportId);
+            await stopped;
+            result = !!stopped;
             break;
+          }
           case "/api/load-rules":
             try {
               result = validateRules(
@@ -220,22 +219,9 @@ export async function createService({
             await fs.rename(rulesPath + ".tmp", rulesPath);
             break;
           }
-          case "/native/export-report": {
-            if (!["html", "xlsx"].includes(input.format))
-              throw new Error("不支持的导出格式");
-            const exportReport = workspace.getReport(input.id);
-            const content = await execute({
-              action: "export",
-              report: exportReport,
-              format: input.format,
-            });
-            await fs.writeFile(
-              input.path,
-              typeof content === "string" ? content : Buffer.from(content),
-            );
-            result = input.path;
+          case "/native/export-report":
+            result = await workspace.exportReport(input, input.path);
             break;
-          }
           case "/native/import-rules": {
             if ((await fs.stat(input.path)).size > 65536)
               throw new Error("规则文件不能超过 64 KiB");
@@ -316,7 +302,7 @@ export async function createService({
     async close() {
       if (stopping) return;
       stopping = true;
-      await activeWorker?.terminate();
+      await closeTasks();
       for (const response of listeners) response.end();
       server.closeAllConnections();
       await new Promise((resolve) => server.close(resolve));

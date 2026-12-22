@@ -32,6 +32,7 @@ for (const name of [
   "electron/main.cjs",
   "electron/preload.cjs",
   "core/worker.mjs",
+  "core/decompile-worker.mjs",
   "dist/index.html",
   "THIRD-PARTY-LICENSES.txt",
 ])
@@ -41,7 +42,7 @@ const locales = (await fs.readdir(path.join(directory, "locales")))
   .sort();
 assert.deepEqual(
   locales,
-  ["en-US.pak", "zh-CN.pak", "zh-TW.pak"],
+  pkg.build.electronLanguages.map((language) => language + ".pak").sort(),
   "Unexpected language payload",
 );
 const asarBytes = (await fs.stat(archive)).size;

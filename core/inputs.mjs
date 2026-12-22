@@ -1,3 +1,4 @@
+export const BULK_ITEMS = 128;
 export const VERSION_LABELS = ["A", "B", "C", "D"];
 export const MISSING_LABEL = "部分版本缺失";
 
@@ -18,3 +19,9 @@ export function comparisonPaths(request) {
       throw new Error("请为每个版本选择路径");
   return [...paths];
 }
+
+export const isClassFile = (name) => /\.class$/i.test(name);
+export const mixedClass = (item) =>
+  !!item.leftPath &&
+  !!item.rightPath &&
+  isClassFile(item.leftPath) !== isClassFile(item.rightPath);

@@ -80,6 +80,8 @@ test("empty child presence changes parents even with no file differences; type c
 test("implied archive directories and duplicate nested JARs retain distinct hierarchy", async (t) => {
   const s = await roots(t),
     member = "WEB-INF/lib/app.jar";
+  // Different ZIP metadata forces both JARs to expand despite identical files.
+  const stable = ["config/deep/app.txt", "stable"];
   for (const [dir, value] of [
     [s.left, "before"],
     [s.right, "after"],
@@ -87,7 +89,10 @@ test("implied archive directories and duplicate nested JARs retain distinct hier
     await fs.writeFile(
       path.join(dir, "app.war"),
       await zip([
-        [member, await zip({ "config/deep/app.txt": "stable" })],
+        [
+          member,
+          await zip(dir === s.left ? [["config/", ""], stable] : [stable]),
+        ],
         [member, await zip({ "config/deep/app.txt": value })],
       ]),
     );
@@ -112,6 +117,8 @@ test("implied archive directories and duplicate nested JARs retain distinct hier
     path.join(s.root, "data"),
   );
   workspace.add(r, request);
+  const first = r.items.find((item) => item.status === "equal");
+  assert.equal((await workspace.open(r.id, first.key)).left, "stable");
   const doc = await workspace.open(r.id, changed.key);
   workspace.preview(doc.id, doc.left, doc.left);
   const staged = workspace.getReport(r.id);

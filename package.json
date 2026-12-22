@@ -1,6 +1,6 @@
 {
   "name": "wiimerge",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "本地文件、文本、Excel 与归档差异比较工具",
   "private": true,
   "type": "module",
@@ -13,6 +13,7 @@
     "build": "npm run build:ui && node scripts/build-desktop.mjs",
     "start": "electron .",
     "test": "node --test --test-isolation=none tests/*.test.mjs",
+    "benchmark": "node scripts/benchmark-compare.mjs",
     "test:desktop": "node scripts/smoke.mjs",
     "pack": "npm run build && electron-builder --dir",
     "dist:win": "npm run build && electron-builder --win portable --x64",
@@ -27,7 +28,8 @@
     "test:native": "node scripts/smoke-native.mjs",
     "build:site": "node scripts/build-site.mjs",
     "preview:site": "vite preview --outDir website/dist --host 127.0.0.1 --port 4174 --strictPort",
-    "test:site": "node scripts/smoke-site.mjs"
+    "test:site": "node scripts/smoke-site.mjs",
+    "benchmark:export": "node scripts/benchmark-export.mjs"
   },
   "build": {
     "appId": "io.wiimerge.desktop",
@@ -61,6 +63,7 @@
     "compression": "maximum",
     "electronLanguages": [
       "en-US",
+      "ja",
       "zh-CN",
       "zh-TW"
     ],
@@ -68,6 +71,7 @@
   },
   "dependencies": {
     "@e965/xlsx": "0.20.3",
+    "@run-slicer/vf": "0.7.0-1.12.0",
     "diff": "^9.0.0",
     "exceljs": "^4.4.0",
     "iconv-lite": "^0.7.3",
@@ -76,7 +80,8 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "safe-regex2": "^5.1.2",
-    "yauzl": "^3.4.0"
+    "yauzl": "^3.4.0",
+    "yazl": "^3.3.1"
   },
   "devDependencies": {
     "@electron/asar": "^4.3.1",
@@ -86,8 +91,7 @@
     "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
     "prettier": "^3.9.10",
-    "vite": "^8.3.5",
-    "yazl": "^3.3.1"
+    "vite": "^8.3.5"
   },
   "overrides": {
     "exceljs": {

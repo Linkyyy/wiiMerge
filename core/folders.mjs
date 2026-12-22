@@ -8,6 +8,12 @@ const counts = (multiple) => ({
   total: 0,
 });
 
+export function summarize(items, multiple, excluded = 0) {
+  const result = { ...counts(multiple), total: items.length, excluded };
+  for (const item of items) result[item.status]++;
+  return result;
+}
+
 export function describeVersion(entry) {
   return entry
     ? {

@@ -53,7 +53,7 @@ await fs.writeFile(
   path.join(output, "使用说明.txt"),
   "wiiMerge " +
     pkg.version +
-    " WebView2 精简版\r\n\r\n解压整个 ZIP 后运行 wiiMerge.exe，请勿只复制该文件。\r\n需要 Windows 10/11 x64、.NET Framework 4.8 和 Microsoft Edge WebView2 Runtime。Windows 11 通常自带。\r\n缺少 WebView2 时请安装微软官方 Evergreen Runtime：https://developer.microsoft.com/microsoft-edge/webview2/\r\n\r\n所有比较在本机进行。程序使用一个仅监听 127.0.0.1 随机端口、带独立会话认证的本地进程；不上传文件内容。\r\n比较引擎与兼容版相同，支持文本、文件夹、Excel、ZIP/WAR/JAR 及 HTML/Excel 导出。\r\n",
+    " WebView2 精简版\r\n\r\n解压整个 ZIP 后运行 wiiMerge.exe，请勿只复制该文件。\r\n需要 Windows 10/11 x64、.NET Framework 4.8 和 Microsoft Edge WebView2 Runtime。Windows 11 通常自带。\r\n缺少 WebView2 时请安装微软官方 Evergreen Runtime：https://developer.microsoft.com/microsoft-edge/webview2/\r\n\r\n所有比较在本机进行。程序使用一个仅监听 127.0.0.1 随机端口、带独立会话认证的本地进程；不上传文件内容。\r\n比较引擎与兼容版相同，支持文本、文件夹、Excel、ZIP/WAR/JAR、Java Class 本地反编译和 HTML/Excel 导出。\r\n",
 );
 
 if (!process.argv.includes("--prepare-only")) {

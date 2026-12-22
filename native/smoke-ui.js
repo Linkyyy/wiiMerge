@@ -57,6 +57,11 @@
       () => window.wiiMerge && document.querySelector(".browse-button"),
       "Application missing",
     );
+    const language = document.querySelector('select[aria-label="Language / 言語 / 语言"]');
+    if (language.value !== "ja") throw new Error("Expected Japanese on first launch");
+    language.value = "zh";
+    language.dispatchEvent(new Event("change", {bubbles:true}));
+    await wait(() => document.documentElement.lang === "zh-CN", "Language switch failed");
     await choose(0, "a.txt");
     await choose(1, "b.txt");
     click("开始比较");

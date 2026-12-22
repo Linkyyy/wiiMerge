@@ -3,6 +3,7 @@ export const DEFAULT_RULES = Object.freeze({
   ignoreCase: false,
   ignoreBlankLines: false,
   pathIgnoreCase: false,
+  decompileClass: true,
   encoding: "auto",
   exclude: ["**/.git/**", "**/node_modules/**"],
   ignoreLines: [],

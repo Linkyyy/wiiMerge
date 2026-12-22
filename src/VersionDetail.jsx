@@ -1,15 +1,21 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, CircleAlert } from "lucide-react";
-import { MISSING_LABEL, VERSION_LABELS } from "../core/inputs.mjs";
+import { VERSION_STATUSES as statuses } from "../core/labels.mjs";
+import { VERSION_LABELS } from "../core/inputs.mjs";
 import Pagination, { PAGE_SIZE, usePagination } from "./Pagination.jsx";
 import { ToolbarSlot, ToolButton } from "./WorkspaceControls.jsx";
-
-const statuses = { changed: "有差异", missing: MISSING_LABEL, equal: "一致" };
+import { t } from "./i18n.js";
+import { DecompilePreface } from "./ReadOnlyDetail.jsx";
 
 export default function VersionDetail({ item, toolbarHost }) {
   const details = item.details;
   const kind = details?.kind;
   const versions = VERSION_LABELS.slice(0, item.versions.length);
+  const archive = kind === "archive";
+  const decompiled = kind === "text" && item.type === "class";
+  const hashes = archive
+    ? item.versions.map((version) => (version ? details.md5 : null))
+    : details?.hashes;
   const [onlyDifferences, setOnlyDifferences] = useState(false);
   const [sheet, setSheet] = useState("");
   const [selected, setSelected] = useState(-1);
@@ -59,8 +65,8 @@ export default function VersionDetail({ item, toolbarHost }) {
     return (
       <div className="detail-empty error-detail">
         <CircleAlert size={32} />
-        <h3>此条目未能比较</h3>
-        <p>{item.error}</p>
+        <h3>{t("此条目未能比较")}</h3>
+        <p>{t(item.error)}</p>
       </div>
     );
 
@@ -68,20 +74,20 @@ export default function VersionDetail({ item, toolbarHost }) {
     <>
       <ToolbarSlot host={toolbarHost}>
         <span className={`status-pill ${item.status}`}>
-          {statuses[item.status]}
+          {t(statuses[item.status])}
         </span>
         {(kind === "text" || kind === "excel") && (
           <>
             <ToolButton
               icon={ArrowUp}
-              label="上一处差异"
+              label={t("上一处差异")}
               shortcut="Shift+F7"
               disabled={!differences.length}
               onClick={() => jump(-1)}
             />
             <ToolButton
               icon={ArrowDown}
-              label="下一处差异"
+              label={t("下一处差异")}
               shortcut="F7"
               disabled={!differences.length}
               onClick={() => jump(1)}
@@ -101,41 +107,44 @@ export default function VersionDetail({ item, toolbarHost }) {
                 setSelected(-1);
               }}
             />
-            只看差异
+            {t("只看差异")}
           </label>
         )}
         {kind === "excel" && (
           <select
             className="workspace-sheet-select"
-            aria-label="工作表"
+            aria-label={t("工作表")}
             value={sheet}
             onChange={(event) => {
               setSheet(event.target.value);
               setSelected(-1);
             }}
           >
-            <option value="">全部工作表</option>
+            <option value="">{t("全部工作表")}</option>
             {details.sheets.map((s) => (
               <option key={s.name} value={s.name}>
-                {s.name} · {statuses[s.status]}
+                {s.name} · {t(statuses[s.status])}
               </option>
             ))}
           </select>
         )}
       </ToolbarSlot>
+      {!decompiled && details.note && (
+        <div className="match-note">{t(details.note)}</div>
+      )}
       {details.truncated && (
         <div className="inline-warning">
           <CircleAlert size={14} />
           {details.contextOmitted
-            ? "长文本已省略一致行；最多显示 12,000 行差异。"
-            : "明细最多显示 12,000 条，统计包含完整输入。"}
+            ? t("长文本已省略一致行；最多显示 12,000 行差异。")
+            : t("明细最多显示 12,000 条，统计包含完整输入。")}
         </div>
       )}
-      <Pagination paging={paging} label="多路差分分页" />
+      <Pagination paging={paging} label={t("多路差分分页")} />
       <div className="diff-scroll version-diff-scroll">
         <table
           className="version-diff"
-          aria-label="多路差分明细"
+          aria-label={t("多路差分明细")}
           style={{
             minWidth: versions.length * 150 + (kind === "text" ? 0 : 130),
           }}
@@ -144,7 +153,7 @@ export default function VersionDetail({ item, toolbarHost }) {
             <tr>
               {kind !== "text" && (
                 <th className="version-position" scope="col">
-                  {kind === "excel" ? "工作表 / 位置" : "属性"}
+                  {kind === "excel" ? t("工作表 / 位置") : t("属性")}
                 </th>
               )}
               {item.versions.map((version, i) => (
@@ -156,24 +165,27 @@ export default function VersionDetail({ item, toolbarHost }) {
                     <span>
                       {version
                         ? version.path.split(/[\\/]/).pop()
-                        : "文件不存在"}
+                        : t("文件不存在")}
                     </span>
                   </div>
                 </th>
               ))}
             </tr>
+            {decompiled && (
+              <DecompilePreface details={details} colSpan={versions.length} />
+            )}
           </thead>
-          {kind === "binary" ? (
+          {hashes ? (
             <tbody>
               <tr>
-                <th scope="row">字节数</th>
+                <th scope="row">{t("字节数")}</th>
                 {item.versions.map((version, i) => (
                   <td key={versions[i]}>{version?.size ?? "—"}</td>
                 ))}
               </tr>
               <tr className={item.status !== "equal" ? "is-difference" : ""}>
-                <th scope="row">SHA-256</th>
-                {details.hashes.map((value, i) => (
+                <th scope="row">{archive ? "MD5" : "SHA-256"}</th>
+                {hashes.map((value, i) => (
                   <td
                     className={`version-value ${value === null ? "is-absent" : ""}`}
                     key={versions[i]}
@@ -206,9 +218,13 @@ export default function VersionDetail({ item, toolbarHost }) {
                       <th scope="row">
                         {sheetSummary
                           ? row.name
-                          : `${row.sheet} · ${row.column} 列`}
-                        {sheetSummary && <small>{statuses[row.status]}</small>}
-                        {row.key && <small>主键 {row.key}</small>}
+                          : `${row.sheet} · ${t("{column} 列", { column: row.column })}`}
+                        {sheetSummary && (
+                          <small>{t(statuses[row.status])}</small>
+                        )}
+                        {row.key && (
+                          <small>{t("主键 {key}", { key: row.key })}</small>
+                        )}
                       </th>
                     )}
                     {values.map((value, side) => (
@@ -220,7 +236,7 @@ export default function VersionDetail({ item, toolbarHost }) {
                           value === null ? (
                             "—"
                           ) : (
-                            `${value} 行`
+                            t("{n} 行", { n: value })
                           )
                         ) : (
                           <div className="version-content">
@@ -238,8 +254,8 @@ export default function VersionDetail({ item, toolbarHost }) {
             </tbody>
           )}
         </table>
-        {kind !== "binary" && !rows.length && (
-          <div className="detail-empty">没有可显示的差分明细</div>
+        {!hashes && !rows.length && (
+          <div className="detail-empty">{t("没有可显示的差分明细")}</div>
         )}
       </div>
     </>

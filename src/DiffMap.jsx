@@ -1,13 +1,13 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Maximize2, X } from "lucide-react";
-import { nearestDifference } from "../core/navigation.mjs";
+import { mapPosition, sheetPosition } from "../core/navigation.mjs";
+import { t } from "./i18n.js";
 
 const colors = { added: "#49a97e", removed: "#db6868", changed: "#d79a31" };
 function MapCanvas({
   navigation,
-  current = -1,
-  onJump,
+  selection,
   viewport,
   expanded = false,
   onExpand,
@@ -15,7 +15,15 @@ function MapCanvas({
   const host = useRef(null),
     canvas = useRef(null);
   const [size, setSize] = useState({ width: 140, height: 190 });
-  const { ranges, mapTotal: total } = navigation;
+  const { ranges, mapTotal: total, empty } = navigation;
+  const { current, target, locate, jump, step } = selection;
+  const position = target?.position ?? ranges[current]?.mapStart ?? 0;
+  const sheet = navigation.sheets && sheetPosition(navigation, position);
+  const mapLabel = t(navigation.mapLabel);
+  const label = sheet
+    ? `${sheet.name} · ${t("第 {n} 行", { n: sheet.row })}`
+    : `${mapLabel} ${position + 1}`;
+
   useEffect(() => {
     const observer = new ResizeObserver(([entry]) =>
       setSize({
@@ -72,26 +80,35 @@ function MapCanvas({
       ctx.lineWidth = 1;
       ctx.strokeRect(0.5, top + 0.5, size.width - 1, height - 1);
     }
-  }, [navigation, current, size, viewport]);
+    if (target) {
+      const y = Math.min(
+        size.height - 2,
+        Math.floor(((position + 0.5) / total) * size.height),
+      );
+      ctx.fillStyle = "#385ed0";
+      ctx.fillRect(0, y, size.width, 2);
+    }
+  }, [navigation, current, size, viewport, position, target]);
   const pointer = (event) => {
-    const rect = event.currentTarget.getBoundingClientRect(),
-      fraction = (event.clientY - rect.top) / rect.height;
-    const index = nearestDifference(ranges, "map", fraction, total);
-    if (index >= 0) onJump(index);
+    const { top, height } = event.currentTarget.getBoundingClientRect();
+    if (!height) return;
+    // Both endpoints remain reachable even when one pixel spans many rows.
+    const y = event.clientY - top;
+    locate(mapPosition(y < 1 ? 0 : y >= height - 1 ? 1 : y / height, total));
   };
   return (
     <div
       className="diff-map"
       role="group"
-      aria-label="可视化差分导航"
+      aria-label={t("可视化差分导航")}
       data-difference-count={ranges.length}
       onDoubleClick={onExpand}
     >
       <div className="map-labels">
         <span>
-          {navigation.mapLabel} · {total}
+          {mapLabel} · {empty ? 0 : total}
         </span>
-        <span>{ranges.length} 处差分</span>
+        <span>{t("{n} 处差分", { n: ranges.length })}</span>
       </div>
       <div className="map-surface" ref={host}>
         <canvas ref={canvas} aria-hidden="true" />
@@ -99,14 +116,20 @@ function MapCanvas({
           className="map-track map-unified"
           role="slider"
           tabIndex={0}
-          aria-label="差异位置"
+          aria-label={t("差异位置")}
           aria-orientation="vertical"
           aria-valuemin={1}
           aria-valuemax={total}
-          aria-valuenow={Math.min(total, (ranges[current]?.mapStart || 0) + 1)}
-          aria-valuetext={ranges[current]?.label || "没有差异"}
-          title="点击或拖动定位差分；双击放大全屏"
+          aria-disabled={empty}
+          aria-valuenow={position + 1}
+          aria-valuetext={
+            empty ? t("没有可定位的内容") : ranges[current]?.label || label
+          }
+          title={t(
+            "点击或拖动定位任意行，Shift + ↑ / ↓ 逐行移动，双击切换全屏",
+          )}
           onPointerDown={(event) => {
+            if (empty || event.button !== 0) return;
             event.currentTarget.setPointerCapture(event.pointerId);
             pointer(event);
           }}
@@ -119,29 +142,41 @@ function MapCanvas({
               event.currentTarget.releasePointerCapture(event.pointerId);
           }}
           onKeyDown={(event) => {
-            let index;
-            if (event.key === "ArrowDown")
-              index = Math.min(ranges.length - 1, current + 1);
-            else if (event.key === "ArrowUp") index = Math.max(0, current - 1);
-            else if (event.key === "Home") index = 0;
-            else if (event.key === "End") index = ranges.length - 1;
-            else return;
+            if (empty) return;
+            const down = event.key === "ArrowDown";
+            if (down || event.key === "ArrowUp") {
+              const direction = down ? 1 : -1;
+              if (event.shiftKey || !ranges.length)
+                locate(Math.max(0, Math.min(total - 1, position + direction)));
+              else step(direction);
+            } else if (event.key === "Home" || event.key === "End") {
+              const last = event.key === "End";
+              if (event.shiftKey || !ranges.length)
+                locate(last ? total - 1 : 0);
+              else jump(last ? ranges.length - 1 : 0);
+            } else return;
             event.preventDefault();
-            if (index >= 0) onJump(index);
           }}
         />
       </div>
+      <small aria-hidden="true" title={label}>
+        {empty
+          ? t("没有可定位的内容")
+          : target
+            ? label
+            : t("点击或拖动定位任意行")}
+      </small>
       <div className="map-legend">
-        <span className="removed">仅左侧</span>
-        <span className="added">仅右侧</span>
-        <span className="changed">修改</span>
+        <span className="removed">{t("仅左侧")}</span>
+        <span className="added">{t("仅右侧")}</span>
+        <span className="changed">{t("修改")}</span>
       </div>
       {!expanded && (
         <button
           className="map-expand"
           onClick={onExpand}
-          aria-label="放大差分导航"
-          title="放大全屏（也可双击导航栏）"
+          aria-label={t("放大差分导航")}
+          title={t("放大全屏（也可双击导航栏）")}
         >
           <Maximize2 size={13} />
         </button>
@@ -199,16 +234,16 @@ export default function DiffMap(props) {
             ref={dialog}
             role="dialog"
             aria-modal="true"
-            aria-label="全屏差分导航"
+            aria-label={t("全屏差分导航")}
           >
             <header>
               <div>
-                <b>差分位置一览</b>
-                <span>双击导航栏或按 Esc 返回</span>
+                <b>{t("差分位置一览")}</b>
+                <span>{t("双击导航栏或按 Esc 返回")}</span>
               </div>
               <button
                 className="icon-button"
-                aria-label="退出全屏导航"
+                aria-label={t("退出全屏导航")}
                 onClick={() => setExpanded(false)}
               >
                 <X size={19} />

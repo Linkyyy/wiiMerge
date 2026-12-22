@@ -1,11 +1,22 @@
 import React from "react";
-import { ArrowLeftRight, Minus, Square, X } from "lucide-react";
+import {
+  ArrowLeftRight,
+  ChevronDown,
+  Languages,
+  Minus,
+  Square,
+  X,
+} from "lucide-react";
+import { t, useLanguage, setLanguage } from "./i18n.js";
+import "./language.css";
+
 export default function Titlebar({
   title = "wiiMerge",
   children,
   compact = false,
 }) {
   const api = window.wiiMerge;
+  const language = useLanguage();
   return (
     <>
       {api?.runtime === "webview2" && (
@@ -36,7 +47,8 @@ export default function Titlebar({
             api?.windowAction?.("drag");
         }}
         onDoubleClick={(e) => {
-          if (!e.target.closest("button")) api?.windowAction?.("maximize");
+          if (!e.target.closest("button, select, [data-no-drag]"))
+            api?.windowAction?.("maximize");
         }}
       >
         {!compact && (
@@ -46,22 +58,38 @@ export default function Titlebar({
           </div>
         )}
         <div className="titlebar-tools">{children}</div>
+        <label className="language-picker" data-no-drag>
+          <Languages size={14} aria-hidden="true" />
+          <select
+            value={language}
+            aria-label="Language / 言語 / 语言"
+            onChange={(event) => setLanguage(event.target.value)}
+          >
+            <option value="ja" lang="ja">
+              日本語
+            </option>
+            <option value="zh" lang="zh-CN">
+              简体中文
+            </option>
+          </select>
+          <ChevronDown size={13} aria-hidden="true" />
+        </label>
         <div className="window-controls">
           <button
-            aria-label="最小化"
+            aria-label={t("最小化")}
             onClick={() => api?.windowAction?.("minimize")}
           >
             <Minus size={15} />
           </button>
           <button
-            aria-label="最大化或还原"
+            aria-label={t("最大化或还原")}
             onClick={() => api?.windowAction?.("maximize")}
           >
             <Square size={13} />
           </button>
           <button
             className="window-close"
-            aria-label="关闭窗口"
+            aria-label={t("关闭窗口")}
             onClick={() => api?.windowAction?.("close")}
           >
             <X size={16} />

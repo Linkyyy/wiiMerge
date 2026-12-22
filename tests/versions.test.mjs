@@ -47,6 +47,9 @@ test("three text files align shared insertions and preserve each version's line 
 test("four folder versions retain missing files, empty folders and nested archive variants", async (t) => {
   const dir = await temporary(t);
   const paths = ["A", "B", "C", "D"].map((label) => path.join(dir, label));
+  const stable = await zip({ "config.txt": "stable" });
+  const before = await zip({ "config.txt": "before" });
+  const updated = await zip({ "config.txt": "updated" });
   for (const [i, root] of paths.entries()) {
     const folder = path.join(root, i === 3 ? "SRC" : "src");
     await fs.mkdir(folder, { recursive: true });
@@ -57,11 +60,8 @@ test("four folder versions retain missing files, empty folders and nested archiv
     await fs.writeFile(
       path.join(root, "app.war"),
       await zip([
-        ["lib/app.jar", await zip({ "config.txt": "stable" })],
-        [
-          "lib/app.jar",
-          await zip({ "config.txt": i === 3 ? "updated" : "before" }),
-        ],
+        ["lib/app.jar", stable],
+        ["lib/app.jar", i === 3 ? updated : before],
       ]),
     );
   }
@@ -94,13 +94,22 @@ test("four folder versions retain missing files, empty folders and nested archiv
     folder("collision").versions.map((version) => version?.type),
     ["directory", undefined, undefined, "file"],
   );
-  const duplicates = report.items.filter((item) =>
+  const skipped = report.items.find(
+    (item) => item.path === "app.war!/lib/app.jar",
+  );
+  assert.equal(skipped?.type, "archive");
+  assert.equal(skipped.status, "equal");
+  assert.equal(skipped.versions.filter(Boolean).length, 4);
+  const opened = report.items.filter((item) =>
     item.path.endsWith("/config.txt"),
   );
-  assert.deepEqual(duplicates.map((item) => item.status).sort(), [
-    "changed",
-    "equal",
-  ]);
+  assert.equal(opened.length, 1);
+  assert.match(opened[0].path, /同名#2/);
+  assert.equal(opened[0].status, "changed");
+  assert.deepEqual(
+    opened[0].details.rows[0].values.map((v) => v.text),
+    ["before", "before", "before", "updated"],
+  );
   assert.ok(report.warnings.some((warning) => warning.side === "版本 D"));
   const tree = overviewTree(report, { filter: "missing" });
   assert.ok(

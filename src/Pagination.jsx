@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { t } from "./i18n.js";
 
 export const PAGE_SIZE = 200;
 export function usePagination(items, scope) {
@@ -25,13 +26,17 @@ export default function Pagination({ paging, label }) {
         {total}
       </span>
       <div>
-        <button disabled={page === 0} onClick={() => go(0)} aria-label="第一页">
+        <button
+          disabled={page === 0}
+          onClick={() => go(0)}
+          aria-label={t("第一页")}
+        >
           «
         </button>
         <button
           disabled={page === 0}
           onClick={() => go(page - 1)}
-          aria-label="上一页"
+          aria-label={t("上一页")}
         >
           ‹
         </button>
@@ -41,14 +46,14 @@ export default function Pagination({ paging, label }) {
         <button
           disabled={page === pages - 1}
           onClick={() => go(page + 1)}
-          aria-label="下一页"
+          aria-label={t("下一页")}
         >
           ›
         </button>
         <button
           disabled={page === pages - 1}
           onClick={() => go(pages - 1)}
-          aria-label="最后一页"
+          aria-label={t("最后一页")}
         >
           »
         </button>

@@ -4,7 +4,11 @@ import { textModel } from "../core/hunks.mjs";
 import {
   textNavigation,
   excelNavigation,
-  nearestDifference,
+  mapPosition,
+  selectionAt,
+  adjacentChange,
+  sheetPosition,
+  readOnlyNavigation,
 } from "../core/navigation.mjs";
 
 test("missing Excel sides use insertion points while the existing side retains its row position", () => {
@@ -25,7 +29,7 @@ test("missing Excel sides use insertion points while the existing side retains i
   assert.equal(nav.ranges[0].rightEnd, 1900);
 });
 
-test("visual text navigation preserves whole-document positions and nearest-hunk jumps", () => {
+test("visual text navigation can land between changes and resume in either direction", () => {
   const a = Array.from({ length: 2000 }, (_, i) => `line ${i}`),
     b = [...a];
   b[5] = "early";
@@ -35,9 +39,14 @@ test("visual text navigation preserves whole-document positions and nearest-hunk
   assert.equal(nav.ranges.length, 2);
   assert.ok(nav.ranges[0].leftStart / nav.leftTotal < 0.01);
   assert.ok(nav.ranges[1].rightStart / nav.rightTotal > 0.9);
-  assert.equal(nearestDifference(nav.ranges, "right", 0.95, nav.rightTotal), 1);
-  assert.equal(nearestDifference(nav.ranges, "left", 0, nav.leftTotal), 0);
-  assert.equal(nearestDifference([], "left", 1, 1), -1);
+  const middle = selectionAt(nav.ranges, mapPosition(0.5, nav.mapTotal));
+  assert.deepEqual(middle, { position: 1000, index: -1, next: 1 });
+  assert.equal(adjacentChange(nav.ranges.length, middle, 1), 1);
+  assert.equal(adjacentChange(nav.ranges.length, middle, -1), 0);
+  assert.equal(mapPosition(-0.2, nav.mapTotal), 0);
+  assert.equal(mapPosition(1.2, nav.mapTotal), 1999);
+  assert.equal(adjacentChange(2, selectionAt(nav.ranges, 1999), 1), 0);
+  assert.equal(adjacentChange(2, selectionAt(nav.ranges, 0), -1), 1);
 });
 test("Excel navigation uses original row numbers and per-sheet offsets after key matching", () => {
   const d = {
@@ -84,10 +93,14 @@ test("one text navigation axis uses aligned rows after insertions and distinguis
   assert.equal(insertion.ranges[0].status, "added");
   assert.equal(insertion.ranges[0].mapStart, 1);
   assert.equal(insertion.ranges[0].mapEnd, 2);
-  assert.equal(
-    nearestDifference(nav.ranges, "map", 1, nav.mapTotal),
-    nav.ranges.length - 1,
-  );
+  assert.equal(selectionAt(insertion.ranges, 1).index, 0);
+  assert.equal(selectionAt(insertion.ranges, 2).index, -1);
+  const block = textNavigation(textModel("a\nb\nc", "A\nB\nC"));
+  assert.deepEqual(selectionAt(block.ranges, 1), {
+    position: 1,
+    index: 0,
+    next: 0,
+  });
 });
 test("one Excel axis preserves late one-sided cells and worksheet offsets with different side lengths", () => {
   const d = {
@@ -113,6 +126,48 @@ test("one Excel axis preserves late one-sided cells and worksheet offsets with d
     nav.ranges.map((r) => r.mapStart),
     [1899, 2899, 3089],
   );
-  assert.equal(nearestDifference(nav.ranges, "map", 0.95, nav.mapTotal), 1);
-  assert.equal(nearestDifference(nav.ranges, "map", 1, nav.mapTotal), 2);
+  assert.deepEqual(sheetPosition(nav, 2999), { name: "A", row: 3000 });
+  assert.deepEqual(sheetPosition(nav, 3000), { name: "B", row: 1 });
+  assert.deepEqual(selectionAt(nav.ranges, 3000), {
+    position: 3000,
+    index: -1,
+    next: 2,
+  });
+  assert.equal(selectionAt(nav.ranges, 3089).index, 2);
+});
+
+test("read-only navigation positions equal lines and handles empty content", () => {
+  const rows = Array.from({ length: 100 }, () => ({ status: "equal" }));
+  const nav = readOnlyNavigation(rows, []);
+  assert.equal(nav.empty, false);
+  const target = selectionAt(nav.ranges, mapPosition(0.75, nav.mapTotal));
+  assert.deepEqual(target, { position: 75, index: -1, next: 0 });
+  assert.equal(adjacentChange(0, target, 1), -1);
+  assert.equal(textNavigation(textModel("", "")).empty, true);
+  assert.equal(readOnlyNavigation([], []).empty, true);
+  assert.equal(excelNavigation({ sheets: [] }, []).empty, true);
+});
+
+test("Excel markers respect reordered keys and preserve same-row cell order", () => {
+  const details = { sheets: [{ name: "S", leftMaxRow: 20, rightMaxRow: 20 }] };
+  const cells = [
+    [1, 17],
+    [3, 3],
+    [3, 3],
+  ].map(([leftRow, rightRow], index) => ({
+    sheet: "S",
+    column: "ABC"[index],
+    status: "changed",
+    leftRow,
+    rightRow,
+  }));
+  const { ranges } = excelNavigation(details, cells);
+  assert.deepEqual(
+    ranges.map((r) => r.index),
+    [1, 2, 0],
+  );
+  const first = selectionAt(ranges, 2);
+  assert.equal(first.index, 0);
+  assert.equal(adjacentChange(3, first, 1), 1);
+  assert.equal(adjacentChange(3, selectionAt(ranges, 10), -1), 1);
 });

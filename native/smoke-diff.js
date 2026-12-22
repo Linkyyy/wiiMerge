@@ -104,6 +104,17 @@
         "XLS/XLSX cross-format comparison and visual cell navigation",
       );
     } else if (report.mode === "files") {
+      // Exercise the real WebView2 -> host -> service fallback on Windows.
+      const fetchOriginal = window.fetch;
+      let interrupted = false;
+      window.fetch = async function (resource, options) {
+        if (resource === "/api/open-document") {
+          window.fetch = fetchOriginal;
+          interrupted = true;
+          throw new TypeError("Failed to fetch");
+        }
+        return fetchOriginal.call(window, resource, options);
+      };
       document
         .querySelector(".overview-table tbody tr")
         .dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
@@ -111,6 +122,8 @@
         () => document.querySelector(".merge-table"),
         "Text diff window missing",
       );
+      if (!interrupted)
+        throw new Error("Document request fallback was not exercised");
       if (document.querySelector(".diff-map")?.dataset.differenceCount !== "2")
         throw new Error("Expected two navigation hunks");
       const slider = document.querySelector(".map-track.map-unified");
@@ -122,6 +135,21 @@
       await wait(
         () => slider.getAttribute("aria-valuenow") === "1851",
         "Text visual jump failed",
+      );
+      slider.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "ArrowUp",
+          shiftKey: true,
+          bubbles: true,
+        }),
+      );
+      await wait(
+        () =>
+          slider.getAttribute("aria-valuenow") === "1850" &&
+          document
+            .querySelector(".merge-table .focused-row")
+            ?.textContent.includes("line-1849"),
+        "Equal text row is unreachable",
       );
       await fullscreen();
       for (let n = 0; n < 2; n++) {
@@ -232,14 +260,26 @@
       if (!document.querySelector(".archive-warnings"))
         throw new Error("Duplicate notice missing");
       for (const text of ["HTML 报告", "Excel 报告"]) {
-        document.querySelector('button[aria-label="导出报告"]').click();
+        document.querySelector(`button[aria-label="导出 ${text}"]`).click();
         await wait(
-          () => document.querySelector('[role="menu"]'),
-          "Export menu missing",
+          () => document.querySelector('dialog[aria-label="导出设置"]'),
+          "Export settings missing",
         );
-        [...document.querySelectorAll('[role="menuitem"]')]
-          .find((button) => button.textContent.trim() === text)
-          .click();
+        const dialog = document.querySelector('dialog[aria-label="导出设置"]');
+        if (
+          dialog.querySelector('input[name="format"]:checked').value !==
+          (text.startsWith("HTML") ? "html" : "xlsx")
+        )
+          throw new Error("Wrong export format selected");
+        if (text.startsWith("HTML")) {
+          dialog.querySelector('input[name="lines"][value="all"]').click();
+          await wait(
+            () =>
+              dialog.querySelector('input[name="lines"][value="all"]').checked,
+            "Context option missing",
+          );
+        }
+        dialog.querySelector('button[type="submit"]').click();
         await wait(
           () =>
             document

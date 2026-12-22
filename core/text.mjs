@@ -54,10 +54,26 @@ function* alignLines(a, b) {
   }
 }
 
-export function compareText(left, right, rules) {
+// Compile regular expressions once per comparison, not once per file.
+export function textComparator(rules) {
   const lines = textLines(rules);
+  return (texts) =>
+    texts.length > 2
+      ? compareTextVersions(texts, rules, lines)
+      : compareText(texts[0] ?? "", texts[1] ?? "", rules, lines);
+}
+
+export function expandEqualText(item, compare) {
+  if (item.details?.sameText === undefined) return item;
+  const details = compare(
+    Array(item.versions?.length ?? 2).fill(item.details.sameText),
+  );
+  return { ...item, details };
+}
+
+export function compareText(left, right, rules, lines = textLines(rules)) {
   const a = lines(left),
-    b = lines(right);
+    b = left === right ? a : lines(right);
   const rows = [],
     changedRows = [],
     counts = { added: 0, removed: 0, changed: 0, equal: 0 };
@@ -109,8 +125,8 @@ function alignInsertions(rows, lines, version, width) {
   });
 }
 
-export function compareTextVersions(texts, rules) {
-  const lines = texts.map(textLines(rules)),
+export function compareTextVersions(texts, rules, split = textLines(rules)) {
+  const lines = texts.map(split),
     width = lines.length,
     anchor = texts.findIndex((text) => text !== null),
     base = lines[anchor];
@@ -172,6 +188,7 @@ export function compareTextVersions(texts, rules) {
   return {
     kind: "text",
     equal: differences === 0,
+    differences,
     rows: retained,
     lineCounts: lines.map((side) => side.length),
     totalRows,

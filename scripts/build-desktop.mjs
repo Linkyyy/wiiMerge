@@ -33,6 +33,13 @@ const builds = await Promise.all([
   }),
   build({
     ...shared,
+    entryPoints: ["core/decompile-worker.mjs"],
+    outfile: path.join(output, "core/decompile-worker.mjs"),
+    format: "esm",
+    keepNames: false,
+  }),
+  build({
+    ...shared,
     entryPoints: ["core/worker.mjs"],
     outfile: path.join(output, "core/worker.mjs"),
     format: "esm",

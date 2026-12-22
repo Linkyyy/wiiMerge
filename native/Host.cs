@@ -22,7 +22,7 @@ namespace WiiMerge {
       try { Application.Run(new MainWindow(args)); }
       catch (Exception error) {
         foreach (string arg in args) if (arg.StartsWith("--smoke-fixtures=", StringComparison.Ordinal)) File.WriteAllText(Path.Combine(Path.GetDirectoryName(arg.Substring(17)), "host-error.txt"), error.ToString());
-        MessageBox.Show(error.Message, "wiiMerge 启动失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        MessageBox.Show(error.Message, "wiiMerge を起動できませんでした", MessageBoxButtons.OK, MessageBoxIcon.Error);
       }
     }
   }
@@ -33,6 +33,9 @@ namespace WiiMerge {
     readonly string root = AppDomain.CurrentDomain.BaseDirectory;
     readonly string fixtureFile;
     string profile;
+    string language = "ja";
+    string Language => (sharedOwner ?? this).language;
+    string Localize(string zh, string ja) => Language == "zh" ? zh : ja;
     string token;
     readonly HttpClient client = new HttpClient(new HttpClientHandler { UseProxy = false }) { Timeout = System.Threading.Timeout.InfiniteTimeSpan, MaxResponseContentBufferSize = int.MaxValue };
     Process engine;
@@ -122,13 +125,16 @@ namespace WiiMerge {
         else if (arg.StartsWith("--profile=", StringComparison.Ordinal)) profile = Path.GetFullPath(arg.Substring(10));
       }
       if (profile == null) profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "wiimerge");
+      try {
+        if (File.ReadAllText(Path.Combine(profile, "language.txt")).Trim() == "zh") language = "zh";
+      } catch (IOException) { } catch (UnauthorizedAccessException) { }
       Trace("window constructed");
       byte[] key = new byte[32]; using (var rng = RandomNumberGenerator.Create()) rng.GetBytes(key);
       token = BitConverter.ToString(key).Replace("-", "").ToLowerInvariant();
       Controls.Add(view); view.Dock = DockStyle.Fill;
       Shown += async (_, __) => await Start();
       FormClosing += (_, e) => {
-        if (!discardClosing && (dirty || children.Any(c => c.dirty)) && MessageBox.Show(this, "存在未保存的合并内容，仍要关闭窗口吗？", "未保存改动", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) { e.Cancel = true; return; }
+        if (!discardClosing && (dirty || children.Any(c => c.dirty)) && MessageBox.Show(this, Localize("存在未保存的合并内容，仍要关闭窗口吗？","未保存のマージ内容があります。ウィンドウを閉じてもよろしいですか？"), Localize("未保存改动","未保存の変更"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) { e.Cancel = true; return; }
         foreach (var child in children.ToArray()) { child.discardClosing = true; child.Close(); }
       };
       FormClosed += (_, __) => Stop();
@@ -140,7 +146,7 @@ namespace WiiMerge {
         try { CoreWebView2Environment.GetAvailableBrowserVersionString(); }
         catch (WebView2RuntimeNotFoundException) {
           if (fixtureFile != null) throw new Exception("Microsoft Edge WebView2 Runtime is missing on the test machine.");
-          MessageBox.Show("此精简版需要 Microsoft Edge WebView2 Runtime。\n\nWindows 11 通常已自带。请从微软官网安装 Evergreen WebView2 Runtime 后重新运行：\nhttps://developer.microsoft.com/microsoft-edge/webview2/\n\n也可使用自带运行时的 wiiMerge 兼容版。", "需要 WebView2", MessageBoxButtons.OK, MessageBoxIcon.Information);
+          MessageBox.Show(Localize("此精简版需要 Microsoft Edge WebView2 Runtime。\n\nWindows 11 通常已自带。请从微软官网安装 Evergreen WebView2 Runtime 后重新运行：\nhttps://developer.microsoft.com/microsoft-edge/webview2/\n\n也可使用自带运行时的 wiiMerge 兼容版。","軽量版には Microsoft Edge WebView2 Runtime が必要です。\n\nMicrosoft の公式サイトから Evergreen WebView2 Runtime をインストールして再起動してください。\nhttps://developer.microsoft.com/microsoft-edge/webview2/\n\nランタイム同梱の wiiMerge 互換版も利用できます。"), Localize("需要 WebView2","WebView2 が必要です"), MessageBoxButtons.OK, MessageBoxIcon.Information);
           Close(); return;
         }
         Trace("WebView2 runtime available; starting comparison engine");
@@ -159,14 +165,14 @@ namespace WiiMerge {
         engine = Process.Start(start);
         engine.ErrorDataReceived += (_, __) => { }; engine.BeginErrorReadLine();
         var reading = engine.StandardOutput.ReadLineAsync();
-        if (await Task.WhenAny(reading, Task.Delay(20000)) != reading) throw new Exception("本地比较引擎启动超时。");
+        if (await Task.WhenAny(reading, Task.Delay(20000)) != reading) throw new Exception(Localize("本地比较引擎启动超时。","ローカル比較エンジンの起動がタイムアウトしました。"));
         string line = await reading;
-        if (line == null) throw new Exception("本地比较引擎未能启动，请重新解压完整安装包。");
+        if (line == null) throw new Exception(Localize("本地比较引擎未能启动，请重新解压完整安装包。","比較エンジンを起動できません。配布パッケージ全体を再度展開してください。"));
         var ready = serializer.Deserialize<Dictionary<string, object>>(line);
         Trace("comparison engine ready");
         launchUrl = (string)ready["launchURL"];
         origin = new Uri((string)ready["origin"]);
-        if (origin.Scheme != "http" || origin.Host != "127.0.0.1") throw new Exception("无效的本地引擎地址。");
+        if (origin.Scheme != "http" || origin.Host != "127.0.0.1") throw new Exception(Localize("无效的本地引擎地址。","比較エンジンのアドレスが無効です。"));
         client.BaseAddress = origin; client.DefaultRequestHeaders.Add("X-WiiMerge-Native", token);
         Trace("creating browser environment");
         browserEnvironment = await CoreWebView2Environment.CreateAsync(null, Path.Combine(profile, "WebView2"));
@@ -199,7 +205,7 @@ namespace WiiMerge {
         Trace("navigation requested");
       } catch (Exception error) {
         if (fixtureFile != null) File.WriteAllText(Path.Combine(Path.GetDirectoryName(fixtureFile), "host-error.txt"), error.ToString());
-        MessageBox.Show(error.Message, "wiiMerge 启动失败", MessageBoxButtons.OK, MessageBoxIcon.Error); Close();
+        MessageBox.Show(error.Message, Localize("wiiMerge 启动失败","wiiMerge を起動できませんでした"), MessageBoxButtons.OK, MessageBoxIcon.Error); Close();
       }
     }
 
@@ -230,17 +236,19 @@ namespace WiiMerge {
     string Open(string kind, bool rules = false) {
       if (fixtureFile != null || sharedOwner?.fixtureFile != null) return Fixture("open");
       if (kind == "folder") {
-        using (var dialog = new FolderBrowserDialog { Description = "选择比较文件夹", ShowNewFolderButton = false }) return dialog.ShowDialog(this) == DialogResult.OK ? dialog.SelectedPath : null;
+        using (var dialog = new FolderBrowserDialog { Description = Localize("选择比较文件夹","比較するフォルダーを選択"), ShowNewFolderButton = false }) return dialog.ShowDialog(this) == DialogResult.OK ? dialog.SelectedPath : null;
       }
-      using (var dialog = new OpenFileDialog { Title = rules ? "导入比较规则" : "选择比较文件", Filter = rules ? "JSON 规则|*.json" : "所有文件|*.*", Multiselect = false }) return dialog.ShowDialog(this) == DialogResult.OK ? dialog.FileName : null;
+      using (var dialog = new OpenFileDialog { Title = rules ? Localize("导入比较规则","比較ルールをインポート") : Localize("选择比较文件","比較するファイルを選択"), Filter = rules ? Localize("JSON 规则|*.json","JSON ルール|*.json") : Localize("所有文件|*.*","すべてのファイル|*.*"), Multiselect = false }) return dialog.ShowDialog(this) == DialogResult.OK ? dialog.FileName : null;
     }
 
-    string Save(string format, bool rules = false) {
+    string Save(string format, bool rules = false, bool separatePages = false) {
       if (fixtureFile != null || sharedOwner?.fixtureFile != null) return Fixture("save");
+      string pattern = format == "html" || format == "xlsx" ? "yyyyMMdd-HHmmss" : "yyyy-MM-dd";
       using (var dialog = new SaveFileDialog {
-        Title = rules ? "导出比较规则" : "导出比较报告", AddExtension = true, OverwritePrompt = true,
-        FileName = rules ? "wiiMerge-rules.json" : "wiiMerge-" + DateTime.Now.ToString("yyyy-MM-dd") + "." + format,
-        Filter = rules ? "JSON 规则|*.json" : format == "html" ? "HTML 报告|*.html" : format == "txt" ? "文本文件|*.txt|所有文件|*.*" : "Excel 工作簿|*.xlsx"
+        Title = rules ? Localize("导出比较规则","比較ルールをエクスポート") : separatePages ? Localize("保存一览页并在同级目录创建明细文件夹","一覧と詳細フォルダーを同じ場所に保存") : Localize("导出比较报告","比較レポートをエクスポート"),
+        AddExtension = true, OverwritePrompt = true,
+        FileName = rules ? "wiiMerge-rules.json" : "wiiMerge-" + DateTime.Now.ToString(pattern, System.Globalization.CultureInfo.InvariantCulture) + "." + format,
+        Filter = rules ? Localize("JSON 规则|*.json","JSON ルール|*.json") : format == "html" ? Localize("HTML 报告|*.html","HTML レポート|*.html") : format == "txt" ? Localize("文本文件|*.txt|所有文件|*.*","テキストファイル|*.txt|すべてのファイル|*.*") : Localize("Excel 工作簿|*.xlsx","Excel ブック|*.xlsx")
       }) return dialog.ShowDialog(this) == DialogResult.OK ? dialog.FileName : null;
     }
 
@@ -256,6 +264,15 @@ namespace WiiMerge {
         object result = null;
         string filename;
         switch ((string)request["method"]) {
+          case "loadLanguage": result = Language; break;
+          case "saveLanguage": {
+            var next = (string)args["language"];
+            if (next != "ja" && next != "zh") throw new Exception("Invalid language");
+            (sharedOwner ?? this).language = next;
+            Directory.CreateDirectory(profile);
+            File.WriteAllText(Path.Combine(profile, "language.txt"), next);
+            result = true; break;
+          }
           case "windowAction":
             switch ((string)args["action"]) {
               case "minimize": WindowState = FormWindowState.Minimized; break;
@@ -271,6 +288,15 @@ namespace WiiMerge {
               default: throw new Exception("无效的窗口操作。");
             } result = true; break;
           case "setDirty": dirty = Convert.ToBoolean(args["value"]); result = true; break;
+          case "readDetail":
+            try { result = await Post("/native/read-detail", args); }
+            catch (HttpRequestException) {
+              var service = (sharedOwner ?? this).engine;
+              throw new Exception(service != null && service.HasExited
+                ? "本地比较服务已退出。请重新启动 wiiMerge 后再比较。"
+                : "无法连接到本地比较服务。请重试，若持续失败请重新启动 wiiMerge。");
+            }
+            break;
           case "openDiff": {
             string reportId = (string)args["reportId"];
             await Post("/native/report-info", new { id = reportId });
@@ -288,7 +314,7 @@ namespace WiiMerge {
             child.Show(); result = true; break;
           }
           case "adoptFile":
-            if (fixtureFile == null && sharedOwner?.fixtureFile == null && MessageBox.Show(this,"将用选定一侧整体替换另一侧文件，并保存原文件备份。继续吗？","整文件采用",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes) break;
+            if (fixtureFile == null && sharedOwner?.fixtureFile == null && MessageBox.Show(this,Localize("将用选定一侧整体替换另一侧文件，并保存原文件备份。继续吗？","選択した側の内容でもう一方のファイル全体を置き換え、元のファイルのバックアップを保存します。続行しますか？"),Localize("整文件采用","ファイル全体を置き換える"),MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes) break;
             result = await Post("/native/adopt-file",args); break;
           case "saveDocument": {
             string side = (string)args["side"];
@@ -314,11 +340,24 @@ namespace WiiMerge {
             if (message.AdditionalObjects == null || message.AdditionalObjects.Count != 1 || !(message.AdditionalObjects[0] is CoreWebView2File)) throw new Exception("无效的拖放文件。");
             filename = ((CoreWebView2File)message.AdditionalObjects[0]).Path;
             result = await Post("/native/authorize", new { path = filename }); break;
-          case "exportReport":
+          case "exportReport": {
             string format = (string)args["format"];
+            string layout = args.ContainsKey("layout") ? (string)args["layout"] : "combined";
             if (format != "html" && format != "xlsx") throw new Exception("不支持的导出格式。");
-            filename = Save(format);
-            if (filename != null) result = await Post("/native/export-report", new { path = filename, format, id = args["id"] }); break;
+            if (layout != "combined" && layout != "per-file") throw new Exception("不支持的报告布局。");
+            filename = Save(format, separatePages: layout == "per-file" && format == "html");
+            if (filename != null) result = await Post("/native/export-report", new {
+              path = filename, format, layout, id = args["id"],
+              excludeEqual = args.ContainsKey("excludeEqual") && (bool)args["excludeEqual"],
+              changesOnly = args.ContainsKey("changesOnly") && (bool)args["changesOnly"],
+              reviewColumns = args.ContainsKey("reviewColumns") && (bool)args["reviewColumns"],
+              language = args.ContainsKey("language") ? (string)args["language"] : Language,
+              summaryRow = args.ContainsKey("summaryRow") && (bool)args["summaryRow"],
+              scope = args.ContainsKey("scope") ? args["scope"] : "full",
+              itemKey = args.ContainsKey("itemKey") ? args["itemKey"] : null
+            });
+            break;
+          }
           case "importRules":
             filename = Open("file", true); if (filename != null) result = await Post("/native/import-rules", new { path = filename }); break;
           case "exportRules":

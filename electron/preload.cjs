@@ -5,6 +5,8 @@ contextBridge.exposeInMainWorld("wiiMerge", {
   setDirty: (value) => ipcRenderer.invoke("set-dirty", value),
   openDiff: (value) => ipcRenderer.invoke("open-diff", value),
   getReport: (id) => ipcRenderer.invoke("get-report", id),
+  getItem: (reportId, itemKey) =>
+    ipcRenderer.invoke("get-item", { reportId, itemKey }),
   adoptFile: (reportId, itemKey, from) =>
     ipcRenderer.invoke("adopt-file", { reportId, itemKey, from }),
   openDocument: (reportId, itemKey) =>
@@ -22,9 +24,35 @@ contextBridge.exposeInMainWorld("wiiMerge", {
   droppedPath: (file) =>
     ipcRenderer.invoke("dropped-path", webUtils.getPathForFile(file)),
   compare: (request) => ipcRenderer.invoke("compare", request),
-  cancel: () => ipcRenderer.invoke("cancel"),
-  exportReport: (id, format) =>
-    ipcRenderer.invoke("export-report", { id, format }),
+  cancel: (reportId) => ipcRenderer.invoke("cancel", reportId),
+  exportReport: (
+    id,
+    format,
+    scope = "full",
+    itemKey,
+    layout = "combined",
+    {
+      excludeEqual = false,
+      changesOnly = false,
+      reviewColumns = false,
+      summaryRow = false,
+      language = "ja",
+    } = {},
+  ) =>
+    ipcRenderer.invoke("export-report", {
+      id,
+      format,
+      scope,
+      itemKey,
+      layout,
+      excludeEqual,
+      changesOnly,
+      reviewColumns,
+      summaryRow,
+      language,
+    }),
+  loadLanguage: () => ipcRenderer.invoke("load-language"),
+  saveLanguage: (language) => ipcRenderer.invoke("save-language", language),
   loadRules: () => ipcRenderer.invoke("load-rules"),
   saveRules: (rules) => ipcRenderer.invoke("save-rules", rules),
   importRules: () => ipcRenderer.invoke("import-rules"),

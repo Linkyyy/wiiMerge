@@ -18,31 +18,16 @@ import {
   ToolButton,
   ToolbarSlot,
 } from "./WorkspaceControls.jsx";
-import { overviewTree, treeRows } from "../core/tree.mjs";
-import { MISSING_LABEL, VERSION_LABELS } from "../core/inputs.mjs";
+import { buildTreeIndex, filterTree, treeRows } from "../core/tree.mjs";
+import {
+  PAIR_STATUSES,
+  VERSION_STATUSES,
+  TYPE_LABELS as types,
+} from "../core/labels.mjs";
+import { VERSION_LABELS } from "../core/inputs.mjs";
+import { t } from "./i18n.js";
 import Pagination, { usePagination } from "./Pagination.jsx";
 
-const pairLabels = {
-  changed: "有差异",
-  equal: "一致",
-  added: "仅右侧",
-  removed: "仅左侧",
-  error: "未能比较",
-};
-const versionStatuses = {
-  changed: pairLabels.changed,
-  equal: pairLabels.equal,
-  missing: MISSING_LABEL,
-  error: pairLabels.error,
-};
-const types = {
-  directory: "文件夹",
-  archive: "归档",
-  text: "文本",
-  excel: "Excel",
-  binary: "二进制",
-  file: "文件",
-};
 const basename = (p) => p.split("/").pop();
 export default function FolderOverview({
   report,
@@ -59,38 +44,36 @@ export default function FolderOverview({
   const versions = report.paths
     ? VERSION_LABELS.slice(0, report.paths.length)
     : [];
-  const labels = report.paths ? versionStatuses : pairLabels;
+  const labels = report.paths ? VERSION_STATUSES : PAIR_STATUSES;
   const [search, setSearch] = useState(""),
     [expanded, setExpanded] = useState(new Set()),
     [collapsed, setCollapsed] = useState(new Set()),
     [context, setContext] = useState(null);
-  const current = report.folders?.find((f) => f.key === folderKey);
+  const index = useMemo(() => buildTreeIndex(report), [report]);
+  const current = index.byKey.get(folderKey);
   const crumbs = useMemo(() => {
-    const byKey = new Map((report.folders || []).map((f) => [f.key, f])),
-      seen = new Set(),
+    const seen = new Set(),
       result = [];
-    let folder = byKey.get(folderKey);
+    let folder = current;
     while (folder && !seen.has(folder.key)) {
       seen.add(folder.key);
       result.unshift(folder);
-      folder = byKey.get(folder.parentKey);
+      folder = index.byKey.get(folder.parentKey);
     }
     return result;
-  }, [report.folders, folderKey]);
+  }, [index, current]);
   const tree = useMemo(
     () =>
-      overviewTree(report, { filter, search, folderKey: current?.key || null }),
-    [report, current, filter, search],
+      filterTree(index, { filter, search, folderKey: current?.key || null }),
+    [index, current, filter, search],
   );
-  const effectiveExpanded = useMemo(
-    () =>
-      new Set(
-        [...expanded, ...tree.autoExpanded].filter(
-          (key) => !collapsed.has(key),
-        ),
-      ),
-    [expanded, collapsed, tree],
-  );
+  const effectiveExpanded = useMemo(() => {
+    if (!tree.autoExpanded.size) return expanded;
+    const result = new Set(expanded);
+    for (const key of tree.autoExpanded)
+      if (!collapsed.has(key)) result.add(key);
+    return result;
+  }, [expanded, collapsed, tree]);
   const rows = useMemo(
     () => treeRows(tree, effectiveExpanded),
     [tree, effectiveExpanded],
@@ -112,8 +95,8 @@ export default function FolderOverview({
     if (filter === "equal") onFilter?.("all");
     setExpanded(
       new Set(
-        [...tree.byKey.values()]
-          .filter((i) => i.container && i.status !== "equal")
+        (report.folders || [])
+          .filter((i) => i.status !== "equal")
           .map((i) => i.key),
       ),
     );
@@ -149,26 +132,25 @@ export default function FolderOverview({
       {!compact && (
         <div className="overview-heading">
           <div>
-            <h2>差分一览</h2>
+            <h2>{t("差分一览")}</h2>
             <p>
-              展开文件夹或归档查看内部差分；双击文件打开明细，归档可在新 Tab
-              浏览。
+              {t("双击文件查看明细。WAR 及其内部归档的 MD5 一致时，跳过展开。")}
             </p>
           </div>
           {extra}
         </div>
       )}
       {!compact && (
-        <nav className="folder-breadcrumbs" aria-label="当前文件夹">
+        <nav className="folder-breadcrumbs" aria-label={t("当前文件夹")}>
           <button
             className="icon-button"
-            aria-label="上一级"
+            aria-label={t("上一级")}
             disabled={!current}
             onClick={() => navigate(current.parentKey)}
           >
             <ArrowUp size={16} />
           </button>
-          <button onClick={() => navigate(null)}>全部结果</button>
+          <button onClick={() => navigate(null)}>{t("全部结果")}</button>
           {crumbs.map((f) => (
             <React.Fragment key={f.key}>
               <ChevronRight size={13} />
@@ -188,8 +170,8 @@ export default function FolderOverview({
           <div className="overview-search">
             <Search size={15} />
             <input
-              aria-label="搜索文件"
-              placeholder="搜索全部文件夹或文件路径…"
+              aria-label={t("搜索文件")}
+              placeholder={t("搜索全部文件夹或文件路径…")}
               value={search}
               onChange={(e) => {
                 setSearch(e.target.value);
@@ -198,21 +180,23 @@ export default function FolderOverview({
             />
           </div>
           <select
-            aria-label="筛选比较条目"
+            aria-label={t("筛选比较条目")}
             value={filter}
             onChange={(e) => changeFilter(e.target.value)}
           >
-            <option value="all">全部状态</option>
-            <option value="differences">只看不同</option>
+            <option value="all">{t("全部状态")}</option>
+            <option value="differences">{t("只看不同")}</option>
             {Object.entries(labels).map(([value, label]) => (
               <option key={value} value={value}>
-                {label}
+                {t(label)}
               </option>
             ))}
           </select>
           <span>
-            {rows.length} 项 · {report.folderSummary?.total || 0} 个文件夹 /
-            归档
+            {t("{n} 项 · {folders} 个可展开目录", {
+              n: rows.length,
+              folders: report.folderSummary?.total || 0,
+            })}
           </span>
         </div>
       )}
@@ -220,11 +204,11 @@ export default function FolderOverview({
         <div className="tree-controls">
           <button onClick={expandDifferences}>
             <ListTree size={15} />
-            展开所有差异
+            {t("展开所有差异")}
           </button>
           <button onClick={collapseAll}>
             <ChevronsDownUp size={14} />
-            收起全部
+            {t("收起全部")}
           </button>
           <label>
             <input
@@ -234,7 +218,7 @@ export default function FolderOverview({
                 changeFilter(e.target.checked ? "differences" : "all")
               }
             />
-            隐藏一致项
+            {t("隐藏一致项")}
           </label>
           <label>
             <input
@@ -242,34 +226,34 @@ export default function FolderOverview({
               checked={filter === "equal"}
               onChange={(e) => changeFilter(e.target.checked ? "equal" : "all")}
             />
-            隐藏差异项
+            {t("隐藏差异项")}
           </label>
           <span>
             {report.paths
-              ? "✓ 存在 · — 缺失"
-              : "红：仅左侧 · 绿：仅右侧 · 橙：内容不同"}
+              ? t("✓ 存在 · — 缺失")
+              : t("红：仅左侧 · 绿：仅右侧 · 橙：内容不同")}
           </span>
         </div>
       )}
       <ToolbarSlot host={compact ? toolbarHost : null}>
         <ToolButton
           icon={ArrowUp}
-          label="上一级"
+          label={t("上一级")}
           disabled={!current}
           onClick={() => navigate(current.parentKey)}
         />
         <button
           className="workspace-folder-label"
-          title={current?.path || "全部结果"}
+          title={current?.path || t("全部结果")}
           onClick={() => navigate(null)}
         >
-          {current ? basename(current.path) : "全部结果"}
+          {current ? basename(current.path) : t("全部结果")}
         </button>
         <div className="workspace-search">
           <Search size={14} />
           <input
-            aria-label="搜索文件"
-            placeholder="搜索路径…"
+            aria-label={t("搜索文件")}
+            placeholder={t("搜索路径…")}
             value={search}
             onChange={(e) => {
               setSearch(e.target.value);
@@ -279,32 +263,32 @@ export default function FolderOverview({
         </div>
         <ToolButton
           icon={ListTree}
-          label="展开所有差异"
+          label={t("展开所有差异")}
           onClick={expandDifferences}
         />
         <ToolButton
           icon={ChevronsDownUp}
-          label="收起全部"
+          label={t("收起全部")}
           onClick={collapseAll}
         />
         <ActionMenu
           icon={Filter}
-          label="筛选比较条目"
+          label={t("筛选比较条目")}
           active={filter !== "all"}
           items={[
             {
-              label: "全部状态",
+              label: t("全部状态"),
               checked: filter === "all",
               action: () => changeFilter("all"),
             },
             {
-              label: "隐藏一致项",
+              label: t("隐藏一致项"),
               checked: filter === "differences",
               action: () =>
                 changeFilter(filter === "differences" ? "all" : "differences"),
             },
             {
-              label: "隐藏差异项",
+              label: t("隐藏差异项"),
               checked: filter === "equal",
               action: () => changeFilter(filter === "equal" ? "all" : "equal"),
             },
@@ -312,22 +296,24 @@ export default function FolderOverview({
             ...Object.entries(labels)
               .filter(([key]) => key !== "equal")
               .map(([value, label]) => ({
-                label,
+                label: t(label),
                 checked: filter === value,
                 action: () => changeFilter(value),
               })),
           ]}
         />
-        <span className="workspace-tool-count">{rows.length} 项</span>
+        <span className="workspace-tool-count">
+          {t("{n} 项", { n: rows.length })}
+        </span>
       </ToolbarSlot>
       {context && (
         <PopupMenu
           anchor={context.anchor}
-          label="条目快捷菜单"
+          label={t("条目快捷菜单")}
           onClose={() => setContext(null)}
           items={[
             {
-              label: context.item.container ? "展开 / 收起" : "查看差分",
+              label: context.item.container ? t("展开 / 收起") : t("查看差分"),
               icon: context.item.container ? Folder : FileText,
               action: () =>
                 context.item.container
@@ -339,8 +325,8 @@ export default function FolderOverview({
                 ? {
                     label:
                       context.item.type === "archive" && onOpenArchive
-                        ? "在新 Tab 查看归档"
-                        : "仅查看此目录",
+                        ? t("在新 Tab 查看归档")
+                        : t("仅查看此目录"),
                     icon: FolderOpen,
                     action: () =>
                       context.item.type === "archive" && onOpenArchive
@@ -353,33 +339,33 @@ export default function FolderOverview({
         />
       )}
       {current?.error && (
-        <div className="notice error-notice">{current.error}</div>
+        <div className="notice error-notice">{t(current.error)}</div>
       )}
-      <Pagination paging={pages} label="差分一览分页" />
+      <Pagination paging={pages} label={t("差分一览分页")} />
       <table
         className="overview-table"
         role="treegrid"
-        aria-label="文件夹与文件差分树"
+        aria-label={t("文件夹与文件差分树")}
       >
         <thead>
           <tr>
-            <th>名称 / 路径</th>
-            <th>类型</th>
-            <th>状态</th>
+            <th>{t("名称 / 路径")}</th>
+            <th>{t("类型")}</th>
+            <th>{t("状态")}</th>
             {versions.map((label, index) => (
               <th
                 className="version-presence"
                 key={label}
                 scope="col"
                 title={report.paths[index]}
-                aria-label={`版本 ${label}`}
+                aria-label={t("版本 {version}", { version: label })}
               >
                 <span className="side-tag" data-version={label}>
                   {label}
                 </span>
               </th>
             ))}
-            <th>内部文件</th>
+            <th>{t("内部文件")}</th>
           </tr>
         </thead>
         <tbody>
@@ -462,7 +448,12 @@ export default function FolderOverview({
                     {i.container ? (
                       <button
                         className="tree-toggle"
-                        aria-label={`${effectiveExpanded.has(i.key) ? "收起" : "展开"} ${basename(i.path)}`}
+                        aria-label={t(
+                          effectiveExpanded.has(i.key)
+                            ? "收起 {name}"
+                            : "展开 {name}",
+                          { name: basename(i.path) },
+                        )}
                         aria-expanded={effectiveExpanded.has(i.key)}
                         onClick={() => toggle(i)}
                         onDoubleClick={(e) => e.stopPropagation()}
@@ -483,21 +474,32 @@ export default function FolderOverview({
                     </span>
                   </span>
                 </td>
-                <td>{types[i.type] || i.type}</td>
+                <td>{t(types[i.type] || i.type)}</td>
                 <td>
-                  <span className={`status-pill ${i.status}`} title={i.error}>
-                    {labels[i.status]}
+                  <span
+                    className={`status-pill ${i.status}`}
+                    title={i.error && t(i.error)}
+                  >
+                    {t(labels[i.status])}
                   </span>
                 </td>
                 {i.versions?.map((version, index) => (
                   <td
                     className="version-presence"
                     key={versions[index]}
-                    aria-label={`版本 ${versions[index]}：${version ? types[version.type] + "存在" : "缺失"}`}
+                    aria-label={t(
+                      version
+                        ? "版本 {version}：{type}存在"
+                        : "版本 {version}：缺失",
+                      {
+                        version: versions[index],
+                        type: version ? t(types[version.type]) : "",
+                      },
+                    )}
                     title={
                       version
-                        ? `${types[version.type]} · ${version.path}`
-                        : "缺失"
+                        ? `${t(types[version.type])} · ${version.path}`
+                        : t("缺失")
                     }
                   >
                     <span className={version ? "is-present" : "is-absent"}>
@@ -507,8 +509,13 @@ export default function FolderOverview({
                 ))}
                 <td>
                   {i.container
-                    ? `${i.counts.total} 个 · 差分 ${i.counts.total - i.counts.equal}`
-                    : "—"}
+                    ? t("{n} 个 · 差分 {diff}", {
+                        n: i.counts.total,
+                        diff: i.counts.total - i.counts.equal,
+                      })
+                    : i.details?.kind === "archive"
+                      ? t("MD5 一致，未展开")
+                      : "—"}
                 </td>
               </tr>
             );
@@ -517,7 +524,9 @@ export default function FolderOverview({
       </table>
       {!rows.length && (
         <div className="detail-empty">
-          {search || filter !== "all" ? "没有符合条件的条目" : "此文件夹为空"}
+          {search || filter !== "all"
+            ? t("没有符合条件的条目")
+            : t("此文件夹为空")}
         </div>
       )}
     </div>

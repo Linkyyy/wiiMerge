@@ -1,13 +1,19 @@
-import { updateFolderStatuses } from "./folders.mjs";
+import { validLanguage } from "./language.mjs";
+import { mixedClass, BULK_ITEMS } from "./inputs.mjs";
+import { summarize, updateFolderStatuses } from "./folders.mjs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID, createHash } from "node:crypto";
 import iconv from "iconv-lite";
-import { decode } from "./compare.mjs";
-import { safeRead, inspectFile } from "./io.mjs";
-import { isArchive, readArchive, archiveDisplayName } from "./archive.mjs";
-import { compareText } from "./text.mjs";
+import { decode, safeRead, inspectFile } from "./io.mjs";
+import {
+  isArchive,
+  readArchiveMember,
+  archiveDisplayName,
+} from "./archive.mjs";
+import { compareText, expandEqualText, textComparator } from "./text.mjs";
 import { DEFAULT_RULES } from "./defaults.mjs";
+import { exportSnapshot } from "./export-snapshot.mjs";
 
 const hash = (b) => createHash("sha256").update(b).digest("hex");
 const inside = (root, file) => {
@@ -53,9 +59,7 @@ async function sideSource(
   virtual = isArchive(file) || steps.length > 0;
   if (virtual && !missing) {
     for (const step of steps) {
-      const entry = (await readArchive(buffer)).find(
-        (e) => e.name === step.name && e.occurrence === step.occurrence,
-      );
+      const entry = await readArchiveMember(buffer, step);
       if (!entry || entry.directory)
         throw new Error("归档条目已改变，请重新比较");
       buffer = entry.buffer;
@@ -106,6 +110,29 @@ async function sideSource(
   };
 }
 
+// The overview and tabs use metadata only. Keep row data and raw snapshots
+// in the host until a particular detail pane requests them.
+function forDisplay(report) {
+  if (report.items.length < BULK_ITEMS) return report;
+  const items = report.items.map((item) => {
+    // Fingerprints and per-side ancestry are used by the host for saving
+    // and aggregation. The tree only needs the merged parent key.
+    const {
+      leftFingerprint,
+      rightFingerprint,
+      leftParent,
+      rightParent,
+      duplicateVariant,
+      details,
+      ...summary
+    } = item;
+    if (details && ["text", "excel", "binary"].includes(details.kind))
+      return { ...summary, needsDetails: true };
+    return item;
+  });
+  return { ...report, items };
+}
+
 export class Workspace {
   constructor(execute, dataDir, updated = () => {}) {
     this.execute = execute;
@@ -113,6 +140,7 @@ export class Workspace {
     this.updated = updated;
     this.reports = new Map();
     this.documents = new Map();
+    this.opening = new Map();
   }
   add(report, request) {
     if (this.reports.size >= 8) {
@@ -126,7 +154,7 @@ export class Workspace {
     if (input.mode !== "text" && input.paths?.length === 2)
       [input.left, input.right] = input.paths;
     this.reports.set(report.id, { report, request: input });
-    return report;
+    return forDisplay(report);
   }
   session(id) {
     const value = this.reports.get(id);
@@ -138,30 +166,165 @@ export class Workspace {
       if (document.reportId === reportId) this.documents.delete(id);
   }
   getReport(id) {
-    const report = structuredClone(this.session(id).report);
-    if (report.paths) return report;
+    return structuredClone(forDisplay(this.snapshot(id)));
+  }
+
+  async getItem(id, key) {
+    const session = this.session(id);
+    const {
+      items: [item],
+      rules,
+    } = this.snapshot(id, "file", key);
+    if (item.details?.classBytes) {
+      // Cache the opened class on this snapshot only. A refresh replaces it.
+      const result = await this.execute({ action: "detail", item, rules });
+      const index = session.report.items.indexOf(item);
+      if (index >= 0) session.report.items[index] = result;
+      return result;
+    }
+    return item.details?.sameText !== undefined
+      ? expandEqualText(item, textComparator(rules))
+      : item;
+  }
+
+  // Read-only snapshot for the worker. Copy only edited items and derived
+  // counts here: workerData already clones the payload across the thread boundary.
+  snapshot(id, scope = "full", itemKey) {
+    const { report } = this.session(id);
+    if (!["full", "overview", "file"].includes(scope))
+      throw new Error("不支持的报告范围");
+    const single = scope === "file";
+    const selected = single
+      ? report.items.filter((item) => item.key === itemKey)
+      : report.items;
+    if (!selected.length && single)
+      throw new Error("所选文件不存在，请重新比较");
+
+    const edits = new Map();
     for (const d of this.documents.values())
       if (
         d.reportId === id &&
+        (!single || d.itemKey === itemKey) &&
         (d.left !== d.sources.left.text || d.right !== d.sources.right.text)
-      ) {
-        const item = report.items.find((i) => i.key === d.itemKey);
-        item.details = compareText(d.left, d.right, DEFAULT_RULES);
-        item.status = item.details.equal ? "equal" : "changed";
-        report.draft = true;
-      }
-    for (const k of ["added", "removed", "changed", "equal", "error"])
-      report.summary[k] = report.items.filter((i) => i.status === k).length;
-    return updateFolderStatuses(report);
+      )
+        edits.set(d.itemKey, d);
+
+    const snapshot = { ...report, scope };
+    if (single || edits.size) {
+      snapshot.items = selected.map((item) => {
+        const d = edits.get(item.key);
+        if (!d || item.type !== "text") return item;
+        const details = compareText(d.left, d.right, DEFAULT_RULES);
+        snapshot.draft = true;
+        return {
+          ...item,
+          details,
+          status: details.equal ? "equal" : "changed",
+        };
+      });
+      snapshot.summary = summarize(
+        snapshot.items,
+        report.paths,
+        single ? 0 : report.summary.excluded,
+      );
+      if (single) {
+        snapshot.folders = [];
+        snapshot.warnings = [];
+      } else snapshot.folders = report.folders.map((folder) => ({ ...folder }));
+      updateFolderStatuses(snapshot);
+    }
+
+    if (scope === "overview")
+      snapshot.items = snapshot.items.map((item) => {
+        if (!item.details) return item;
+        const { rows, changes, sameText, classBytes, ...details } =
+          item.details;
+        return { ...item, details };
+      });
+    return snapshot;
   }
+
+  async exportReport(
+    {
+      id,
+      format,
+      scope = "full",
+      itemKey,
+      layout = "combined",
+      excludeEqual = false,
+      changesOnly = false,
+      reviewColumns = false,
+      summaryRow = false,
+      language,
+    },
+    filename,
+  ) {
+    if (!["html", "xlsx"].includes(format)) throw new Error("不支持的导出格式");
+    if (!["combined", "per-file"].includes(layout))
+      throw new Error("不支持的报告布局");
+    if (layout === "per-file" && scope !== "full")
+      throw new Error("按文件拆分仅适用于完整报告");
+    if (
+      (language !== undefined && !validLanguage(language)) ||
+      [excludeEqual, changesOnly, reviewColumns, summaryRow].some(
+        (option) => typeof option !== "boolean",
+      )
+    )
+      throw new Error("无效的导出选项");
+    if (scope === "file" && excludeEqual)
+      throw new Error("当前文件不能按状态筛选");
+    const report = exportSnapshot(this.snapshot(id, scope, itemKey), {
+      format,
+      layout,
+      excludeEqual,
+      changesOnly,
+      reviewColumns,
+      summaryRow,
+      language,
+    });
+
+    // Only the host chooses the destination. The worker writes a private
+    // staged file so large results never need a second copy across IPC.
+    const split = format === "html" && layout === "per-file";
+    const { dir, name, base } = path.parse(filename);
+    const prefix = split
+      ? Array.from(name).slice(0, 48).join("") + "_files-"
+      : ".wiimerge-";
+    const directory = await fs.mkdtemp(path.join(dir, prefix));
+    const output = path.join(directory, "report.tmp");
+    const pages = split ? { directory, index: base } : undefined;
+    let published = false;
+    try {
+      await this.execute({ action: "export", report, format, pages, output });
+      await fs.rename(output, filename);
+      published = true;
+      return filename;
+    } finally {
+      if (!split || !published)
+        await fs.rm(directory, { recursive: true, force: true, maxRetries: 3 });
+    }
+  }
+  // A lost browser response can be retried through the native host while
+  // an archive is still being read. Both requests must share one document.
   async open(reportId, itemKey) {
+    const key = JSON.stringify([reportId, itemKey]);
+    if (this.opening.has(key)) return this.opening.get(key);
+    const pending = this.#openDocument(reportId, itemKey);
+    this.opening.set(key, pending);
+    try {
+      return await pending;
+    } finally {
+      this.opening.delete(key);
+    }
+  }
+  async #openDocument(reportId, itemKey) {
     const { report, request } = this.session(reportId);
     if (report.paths) throw new Error("多路比较仅支持查看和导出差分");
     const old = [...this.documents.values()].find(
       (d) => d.reportId === reportId && d.itemKey === itemKey,
     );
     if (old) return this.describe(old);
-    if (this.documents.size >= 32)
+    if (this.documents.size + this.opening.size >= 32)
       throw new Error("最多同时打开 32 个文本文件");
     const item = report.items.find((i) => i.key === itemKey);
     if (!item || item.type !== "text" || item.error)
@@ -335,9 +498,35 @@ export class Workspace {
         fresh.id = d.reportId;
         session.report = fresh;
       } catch {
-        const item = session.report.items.find((i) => i.key === d.itemKey);
-        item.details = compareText(d.left, d.right, session.report.rules);
-        item.status = item.details.equal ? "equal" : "changed";
+        // The file is already saved. If a full refresh was cancelled, keep
+        // the affected entry and aggregate counts consistent with that write.
+        const { report } = session;
+        const item = report.items.find((i) => i.key === d.itemKey);
+        if (item) {
+          const other = side === "left" ? "right" : "left";
+          item[side + "Path"] ??= item[other + "Path"];
+          item[side + "Parent"] ??= item[other + "Parent"];
+          item[side + "Size"] = bytes.length;
+          item[side + "Fingerprint"] = source.fingerprint;
+          item.details = compareText(
+            d.sources.left.text,
+            d.sources.right.text,
+            report.rules,
+          );
+          item.status = !item.leftPath
+            ? "added"
+            : !item.rightPath
+              ? "removed"
+              : item.details.equal
+                ? "equal"
+                : "changed";
+          report.summary = summarize(
+            report.items,
+            false,
+            report.summary.excluded,
+          );
+          updateFolderStatuses(report);
+        }
       }
       this.updated(this.getReport(d.reportId));
     }
@@ -353,6 +542,7 @@ export class Workspace {
       !item ||
       item.error ||
       item.type === "directory" ||
+      item.type === "archive" ||
       session.request.mode === "text"
     )
       throw new Error("该条目不支持整文件替换");
@@ -369,6 +559,7 @@ export class Workspace {
       throw new Error(
         "不同 Excel 格式支持比较；整文件采用需要相同格式，避免文件扩展名与内容不一致",
       );
+    if (mixedClass(item)) throw new Error("Class 只能与 Class 整文件替换");
     if (!item[from + "Path"])
       throw new Error("来源文件不存在；不会隐式删除目标文件");
     const a = await sideSource(
@@ -448,7 +639,7 @@ export class Workspace {
     });
     fresh.id = reportId;
     session.report = fresh;
-    this.updated(fresh);
+    this.updated(forDisplay(fresh));
     return { path: b.file, backup };
   }
 }

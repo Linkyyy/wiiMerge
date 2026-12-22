@@ -35,22 +35,61 @@ if (!window.wiiMerge && window.chrome?.webview) {
     if (data.error) operation.reject(new Error(data.error));
     else operation.resolve(data.result);
   });
+  // A WebView can lose a loopback response even after the service has
+  // opened the document. Only repeat snapshot reads and idempotent opens.
+  const reads = new Set(["report", "item", "open-document"]);
   const api = async (method, value = {}) => {
-    const response = await fetch(`/api/${method}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(value),
-    });
-    const data = await response.json();
+    const readable = reads.has(method);
+    const controller = readable ? new AbortController() : null;
+    const timer = controller && setTimeout(() => controller.abort(), 20000);
+    let response, data;
+    const body = JSON.stringify(value);
+    try {
+      response = await fetch(`/api/${method}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body,
+        signal: controller?.signal,
+      });
+      data = await response.json();
+    } catch {
+      if (readable && (!response || response.ok))
+        return native("readDetail", { method, ...value });
+      throw new Error(
+        "与本地比较服务的连接中断。请检查操作结果，若持续失败请重新启动 wiiMerge。",
+      );
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
     if (!response.ok) throw new Error(data.error || "本地服务请求失败");
     return data;
   };
-  const progress = new EventSource("/api/progress"),
-    listeners = new Set();
-  progress.onmessage = (event) => {
-    for (const callback of listeners) callback(JSON.parse(event.data));
+
+  // HTTP/1.1 browsers share a small connection pool per origin. One
+  // EventSource per open diff window can starve subsequent document reads.
+  const listeners = new Set();
+  const notify = (value) => {
+    for (const callback of listeners) callback(value);
   };
-  window.addEventListener("beforeunload", () => progress.close());
+  const channel = window.BroadcastChannel
+    ? new BroadcastChannel("wiimerge-report-updates")
+    : null;
+  const diffWindow =
+    new URLSearchParams(location.search).get("view") === "diff";
+  const progress =
+    channel && diffWindow ? null : new EventSource("/api/progress");
+  if (progress)
+    progress.onmessage = (event) => {
+      const value = JSON.parse(event.data);
+      if (value.reportUpdated || value.phase === "export")
+        channel?.postMessage(value);
+      notify(value);
+    };
+  else channel.onmessage = (event) => notify(event.data);
+  window.addEventListener("pagehide", () => {
+    progress?.close();
+    channel?.close();
+  });
   window.wiiMerge = {
     platform: "win32",
     runtime: "webview2",
@@ -63,6 +102,7 @@ if (!window.wiiMerge && window.chrome?.webview) {
     adoptFile: (reportId, itemKey, from) =>
       native("adoptFile", { reportId, itemKey, from }),
     getReport: (id) => api("report", { id }),
+    getItem: (reportId, itemKey) => api("item", { reportId, itemKey }),
     openDocument: (reportId, itemKey) =>
       api("open-document", { reportId, itemKey }),
     previewDocument: (id, left, right) =>
@@ -70,8 +110,35 @@ if (!window.wiiMerge && window.chrome?.webview) {
     saveDocument: (id, side, saveAs = false) =>
       native("saveDocument", { id, side, saveAs }),
     compare: (request) => api("compare", request),
-    cancel: () => api("cancel"),
-    exportReport: (id, format) => native("exportReport", { id, format }),
+    cancel: (reportId) => api("cancel", { reportId }),
+    exportReport: (
+      id,
+      format,
+      scope = "full",
+      itemKey,
+      layout = "combined",
+      {
+        excludeEqual = false,
+        changesOnly = false,
+        reviewColumns = false,
+        summaryRow = false,
+        language = "ja",
+      } = {},
+    ) =>
+      native("exportReport", {
+        id,
+        format,
+        scope,
+        itemKey,
+        layout,
+        excludeEqual,
+        changesOnly,
+        reviewColumns,
+        summaryRow,
+        language,
+      }),
+    loadLanguage: () => native("loadLanguage"),
+    saveLanguage: (language) => native("saveLanguage", { language }),
     loadRules: () => api("load-rules"),
     saveRules: (rules) => api("save-rules", rules),
     importRules: () => native("importRules"),

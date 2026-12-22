@@ -26,6 +26,7 @@ export function validateRules(input = {}) {
     "ignoreCase",
     "ignoreBlankLines",
     "pathIgnoreCase",
+    "decompileClass",
     "excelFormulas",
   ]) {
     if (input[field] !== undefined) {

@@ -22,6 +22,7 @@ for (const name of [
   "runtimes/win-x64/native/WebView2Loader.dll",
   "app/server.cjs",
   "app/core/worker.mjs",
+  "app/core/decompile-worker.mjs",
   "app/dist/index.html",
   "licenses/WebView2-LICENSE.txt",
   "licenses/Node-LICENSE.txt",
@@ -40,6 +41,9 @@ for (const entry of await fs.readdir(directory, {
   if (entry.isFile()) {
     const filename = path.join(entry.parentPath, entry.name),
       relative = path.relative(directory, filename).replaceAll("\\", "/");
+    // Repeated packaging must not include a previous manifest or size report.
+    if (relative === "SHA256SUMS.txt" || relative === "size-report.json")
+      continue;
     assert.ok(
       !relative.includes("node_modules/") && !/\.(map|pdb)$/.test(relative),
       `Redundant file: ${relative}`,

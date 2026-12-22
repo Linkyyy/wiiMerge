@@ -1,5 +1,16 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { t } from "./i18n.js";
+
+export function useToast() {
+  const [message, setMessage] = useState("");
+  useEffect(() => {
+    if (!message) return;
+    const timer = setTimeout(() => setMessage(""), 5500);
+    return () => clearTimeout(timer);
+  }, [message]);
+  return [message, setMessage];
+}
 
 export function ToolButton({ icon: Icon, label, shortcut, active, ...props }) {
   return (
@@ -18,7 +29,7 @@ export function ToolButton({ icon: Icon, label, shortcut, active, ...props }) {
 export function ToolbarSlot({ host, children }) {
   return host ? createPortal(children, host) : null;
 }
-export function PopupMenu({ anchor, label = "操作菜单", items, onClose }) {
+export function PopupMenu({ anchor, label = t("操作菜单"), items, onClose }) {
   const ref = useRef(null),
     [position, setPosition] = useState({ left: anchor.x, top: anchor.y });
   useLayoutEffect(() => {
@@ -96,6 +107,7 @@ export function PopupMenu({ anchor, label = "操作菜单", items, onClose }) {
             type="button"
             role={item.checked === undefined ? "menuitem" : "menuitemcheckbox"}
             aria-label={item.label}
+            aria-description={item.description}
             aria-checked={item.checked}
             disabled={item.disabled}
             onClick={() => {
@@ -110,7 +122,12 @@ export function PopupMenu({ anchor, label = "操作菜单", items, onClose }) {
                 {item.checked ? "✓" : ""}
               </span>
             )}
-            <span>{item.label}</span>
+            <span>
+              {item.label}
+              {item.description && (
+                <small className="menu-description">{item.description}</small>
+              )}
+            </span>
             {item.shortcut && <kbd>{item.shortcut}</kbd>}
           </button>
         ),
@@ -119,7 +136,7 @@ export function PopupMenu({ anchor, label = "操作菜单", items, onClose }) {
     document.body,
   );
 }
-export function ActionMenu({ icon, label, items, active }) {
+export function ActionMenu({ icon, label, items, active, disabled }) {
   const [anchor, setAnchor] = useState(null);
   return (
     <>
@@ -127,6 +144,7 @@ export function ActionMenu({ icon, label, items, active }) {
         icon={icon}
         label={label}
         active={active}
+        disabled={disabled}
         aria-haspopup="menu"
         aria-expanded={!!anchor}
         onClick={(e) => {

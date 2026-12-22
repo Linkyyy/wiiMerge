@@ -1,6 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { overviewTree, treeRows } from "../core/tree.mjs";
+import {
+  buildTreeIndex,
+  filterTree,
+  overviewTree,
+  treeRows,
+} from "../core/tree.mjs";
 
 function sample() {
   const folder = (key, parentKey, status, type = "directory") => ({
@@ -93,4 +98,65 @@ test("expanded trees retain all entries beyond UI pages and keep scoped subtree 
   assert.equal(rows.length, 5004);
   assert.ok(rows.some((r) => r.item.key === "entry-5000"));
   assert.equal(rows.find((r) => r.item.key === "changed.txt").level, 1);
+});
+
+test("queries reuse sorted siblings and preserve independent matches and expansion", () => {
+  const report = sample();
+  for (const n of [10, 2, 1]) {
+    const key = "File" + n;
+    report.items.push({
+      key,
+      parentKey: "src",
+      path: "src/" + key,
+      status: "changed",
+    });
+  }
+  const index = buildTreeIndex(report);
+  const view = filterTree(index, { folderKey: "src" });
+  const search = filterTree(index, { search: "  FILE ", folderKey: "app.jar" });
+  const equal = filterTree(index, { filter: "equal" });
+  assert.equal(view.children, search.children);
+  assert.equal(view.children.get("src"), equal.children.get("src"));
+  assert.deepEqual(
+    treeRows(view).map((r) => r.item.key),
+    ["nested", "equal.txt", "File1", "File2", "File10"],
+  );
+  assert.deepEqual(
+    treeRows(search, search.autoExpanded).map((r) => r.item.key),
+    ["src", "File1", "File2", "File10"],
+  );
+  assert.deepEqual([...search.autoExpanded], ["src"]);
+  assert.equal(view.autoExpanded.size, 0);
+  assert.equal(search.matches.has("src"), false);
+  assert.equal(view.matches.has("src"), true);
+  assert.equal(equal.accepted.has("File1"), false);
+  assert.deepEqual(
+    report.items.slice(-3).map((item) => item.key),
+    ["File10", "File2", "File1"],
+  );
+});
+
+test("a 20,000-file index remains searchable through the final page and can be refreshed", () => {
+  const items = Array.from({ length: 20_000 }, (_, i) => ({
+    key: "key" + i,
+    parentKey: "missing-folder",
+    path: "file" + i,
+    status: i % 5 === 0 ? "changed" : "equal",
+  })).reverse();
+  const index = buildTreeIndex({ items });
+  const all = treeRows(filterTree(index));
+  assert.equal(all.length, items.length);
+  assert.equal(all[0].item.key, "key0");
+  assert.equal(all.at(-1).item.key, "key19999");
+  assert.equal(
+    treeRows(filterTree(index, { filter: "differences" })).length,
+    4000,
+  );
+  const result = treeRows(filterTree(index, { search: "FILE19999" }));
+  assert.deepEqual(result, [{ item: items[0], level: 0 }]);
+  const refreshed = buildTreeIndex({ items: items.slice(1) });
+  assert.equal(
+    treeRows(filterTree(refreshed, { search: "FILE19999" })).length,
+    0,
+  );
 });

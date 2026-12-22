@@ -1,0 +1,25 @@
+.diff-scroll thead .decompile-preface {
+  padding: 0;
+  border-bottom: 1px solid #d2e6dd;
+}
+.decompile-preface .decompile-note {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  color: #206448;
+  background: #f0f9f5;
+  padding: 7px 12px;
+  line-height: 1.6;
+}
+.decompile-note code {
+  min-width: 0;
+  font-family: "Cascadia Code", Consolas, monospace;
+  white-space: pre-wrap;
+}
+.decompile-note strong {
+  grid-column: 2;
+  color: #885513;
+  font-weight: 500;
+}
+.version-diff-scroll:has(.decompile-preface) {
+  scroll-padding-top: 90px;
+}
