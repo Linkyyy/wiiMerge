@@ -810,7 +810,16 @@ try {
   const readme = details.find((s) => s.name.endsWith("README.txt"));
   expect(readme.getSheetValues().flat()).toContain("normal");
   expect(readme.getColumn("C").width).toBe(80);
-  expect(readme.getRow(1).height).toBe(18);
+  // Runner temp directories vary in length. Each 80-unit column fits
+  // 72 ASCII characters per line with the report's wrapping margin.
+  const pathLines = ["C1", "E1"].map((address) => {
+    const title = readme.getCell(address).text;
+    expect(title).toContain("README.txt");
+    return Math.ceil(title.replace(/[^\x00-\x7f]/gu, "xx").length / 72);
+  });
+  expect(readme.getRow(1).height).toBe(
+    Math.min(396, 18 * Math.max(...pathLines)),
+  );
 
   const indexPath = path.join(tmp, "pages.html");
   await saveDialog(app, indexPath);
