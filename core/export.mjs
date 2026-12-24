@@ -41,8 +41,8 @@ function jump(sheet, row = 1, text = sheet.name) {
 }
 
 function columnWidth(label) {
-  if (/路径|パス|文件$|ファイル$|内容| 值$| 値$|说明|備考|SHA-256/.test(label))
-    return 40;
+  if (/ (?:内容|值|値)$/.test(label)) return 52;
+  if (/路径|パス|文件$|ファイル$|说明|備考|SHA-256/.test(label)) return 40;
   if (/行号|行番号|状态|状態|行数|字节|バイト|明细|詳細|^列$/.test(label))
     return 15;
   return 24;
@@ -68,6 +68,18 @@ function cellStyles(spec, model, values, status) {
   return styles;
 }
 
+// Excel does not auto-fit merged rows. Count full-width characters twice
+// so typical paths stay on one line while long CJK paths can wrap.
+function wrappedHeight(value, width) {
+  const capacity = Math.floor(width * 0.9);
+  let lines = 0;
+  for (const line of value.split("\n")) {
+    const length = line.replace(/[^\x00-\x7f]/gu, "xx").length;
+    lines += Math.max(1, Math.ceil(length / capacity));
+  }
+  return Math.min(396, 18 * lines);
+}
+
 function textHeaders(model, info) {
   return model.sources.flatMap(([label, root], i) => {
     const path = info.paths[i];
@@ -90,8 +102,10 @@ function fileSheet(wb, files, item, info, model, index) {
   const details = item.details;
   const spec = details?.kind === "excel" ? tables.cells : tables[details?.kind];
   const text = spec === tables.text;
+  const contentWidth = 80;
+  const lineWidth = ja && sources.length > 2 ? 22 : 13;
   const widths = text
-    ? [20, ...sources.flatMap(() => [13, 68])]
+    ? [20, ...sources.flatMap(() => [lineWidth, contentWidth])]
     : spec
       ? spec.headers.map(columnWidth)
       : [20, 84];
@@ -99,27 +113,16 @@ function fileSheet(wb, files, item, info, model, index) {
     reviewColumns,
     statistics: model.summaryRow && itemStatistics(item, info, model.language),
   });
-  // Excel does not auto-fit wrapped text in merged cells.
-  const charsPerLine = Math.floor(widths.slice(1).reduce((a, b) => a + b) / 2);
+  const mergedWidth = widths.slice(1).reduce((a, b) => a + b);
   function metadata(label, text) {
-    const lines = text
-      .split("\n")
-      .reduce(
-        (n, line) => n + Math.max(1, Math.ceil(line.length / charsPerLine)),
-        0,
-      );
-    sheet.row([t(label), text], "normal", Math.min(400, 18 * lines), 2);
+    sheet.row([t(label), text], "normal", wrappedHeight(text, mergedWidth), 2);
   }
   const back = jump(files, files.rows + 1, t("返回文件清单"));
   const compact = text && reviewColumns;
   function metadataBlock() {
     if (compact) metadata("文件", item.path);
     else
-      sheet.header(
-        [back, item.path],
-        Math.min(400, 24 * Math.ceil(item.path.length / charsPerLine)),
-        2,
-      );
+      sheet.header([back, item.path], wrappedHeight(item.path, mergedWidth), 2);
     const counts =
       info.lines != null
         ? `差分 ${info.lines} 行`
@@ -161,10 +164,14 @@ function fileSheet(wb, files, item, info, model, index) {
       return;
     }
     const headers = textHeaders(model, info);
-    const lines = Math.max(...headers.map((h) => Math.ceil(h.length / 34)));
+    const height = Math.max(
+      ...headers.map((h, i) =>
+        wrappedHeight(h, i % 2 ? contentWidth : lineWidth),
+      ),
+    );
     sheet.filter = sheet.header(
       [compact ? back : t("状态"), ...headers],
-      Math.min(384, 24 * lines),
+      height,
     );
     if (item.type === "class" && details.rows?.length)
       sheet.row([decompileNotice(model.language)], "notice", 36, 1);
@@ -246,6 +253,7 @@ export async function excelReport(report, entries = report.items.entries()) {
   const model = layout(report);
   const { t, language } = model;
   const perFile = model.full && report.layout === "per-file";
+  const grouped = model.full && !perFile;
   const wb = new ReportWorkbook();
   const summary = wb.sheet(t("比较摘要"), [30, 84]);
   summary.row([`wiiMerge · ${model.title}`], "header", 23, 1);
@@ -281,7 +289,9 @@ export async function excelReport(report, entries = report.items.entries()) {
   if (perFile)
     summary.row([
       t("明细布局"),
-      t("每个文件单独一张工作表。点击文件清单中的文件名查看明细。"),
+      report.includeEqualSheets
+        ? t("每个文件单独一张工作表。点击文件清单中的文件名查看明细。")
+        : t("一致文件不单独建表。点击文件清单中带链接的文件名查看明细。"),
     ]);
   const files = table(
     t("文件清单"),
@@ -318,7 +328,7 @@ export async function excelReport(report, entries = report.items.entries()) {
       ]);
   }
   const sheets = new Map();
-  if (model.full && !perFile) {
+  if (grouped) {
     const totals = model.summaryRow
       ? groupStatistics(report.items, model)
       : null;
@@ -330,26 +340,26 @@ export async function excelReport(report, entries = report.items.entries()) {
   }
   let compareTexts;
   for await (const [index, source] of entries) {
-    const localized =
+    const item =
       report.mode === "text" && language === "ja"
         ? { ...source, path: t(source.path) }
         : source;
-    const item =
-      perFile && !model.changesOnly && source.details?.sameText !== undefined
-        ? expandEqualText(
-            localized,
-            (compareTexts ??= textComparator(report.rules)),
-          )
-        : localized;
     const info = fileInfo(item, model);
     let target,
       name = info.name;
-    if (perFile) {
-      const sheet = fileSheet(wb, files, item, info, model, index);
+    if (perFile && (item.status !== "equal" || report.includeEqualSheets)) {
+      const detail =
+        !model.changesOnly && item.details?.sameText !== undefined
+          ? expandEqualText(
+              item,
+              (compareTexts ??= textComparator(report.rules)),
+            )
+          : item;
+      const sheet = fileSheet(wb, files, detail, info, model, index);
       await wb.commit(sheet);
       name = jump(sheet, 1, info.name);
       target = sheet.name;
-    } else if (model.full) target = groupedDetails(sheets, item, model);
+    } else if (grouped) target = groupedDetails(sheets, item, model);
     files.dataRow([
       name,
       info.folder,

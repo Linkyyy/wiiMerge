@@ -30,24 +30,44 @@ test("changes-only file sheets retain changed lines and set the filter to export
   assert.equal(detail.getCell("A1").hyperlink, "#'文件清单'!A2");
   assert.equal(detail.getCell("A1").font.underline, true);
   assert.equal(detail.getCell("B1").font.bold, true);
+  assert.equal(detail.getRow(1).height, 18);
+  assert.equal(detail.getRow(5).height, 18);
+  for (const column of ["C", "E"])
+    assert.equal(detail.getColumn(column).width, 80);
   assert.equal(detail.getCell("C6").alignment.wrapText, true);
   assert.equal(detail.views[0].ySplit, 1);
 });
 
-test("file sheet batches keep async entry order without restoring equal lines for changes-only exports", async () => {
-  const report = await compare({ mode: "text", left: "one", right: "one" });
-  report.items = Array.from({ length: 65 }, (_, i) => ({
-    ...report.items[0],
-    path: `doc-${i}.txt`,
+test("async Excel sheet batches skip equal files while preserving file ordinals and original row links", async () => {
+  const report = await compare({
+    mode: "text",
+    left: "private line\nbefore",
+    right: "private line\nafter",
+  });
+  const changed = report.items[0];
+  const equal = {
+    ...changed,
+    status: "equal",
     details: {
       kind: "text",
       equal: true,
       differences: 0,
       sameText: "private line",
     },
+  };
+  const count = 65;
+  report.items = Array.from({ length: count * 2 }, (_, i) => ({
+    ...(i % 2 ? changed : equal),
+    path: `doc-${i}.txt`,
   }));
+  report.summary = {
+    ...report.summary,
+    total: report.items.length,
+    equal: count,
+    changed: count,
+  };
   async function* entries() {
-    for (const entry of report.items.entries()) yield entry;
+    yield* report.items.entries();
   }
   const wb = new Workbook();
   await wb.xlsx.load(
@@ -56,11 +76,24 @@ test("file sheet batches keep async entry order without restoring equal lines fo
       entries(),
     ),
   );
-  assert.equal(wb.worksheets.length, 67);
-  for (const [index, sheet] of wb.worksheets.slice(2).entries()) {
-    assert.equal(sheet.getCell("B1").text, report.items[index].path);
-    assert.equal(sheet.rowCount, 4);
-    assert.ok(!sheet.autoFilter);
+  const list = wb.getWorksheet("文件清单");
+  assert.equal(list.rowCount, report.items.length + 1);
+  assert.equal(wb.worksheets.length, count + 2);
+  for (const [i, sheet] of wb.worksheets.slice(2).entries()) {
+    const index = i * 2 + 1;
+    const path = report.items[index].path;
+    const row = list.getRow(index + 2);
+    const preceding = list.getRow(index + 1);
+    assert.equal(preceding.getCell(1).value, report.items[index - 1].path);
+    assert.equal(preceding.getCell(list.columnCount).text, "");
+    assert.equal(sheet.name, String(index + 1).padStart(3, "0") + " " + path);
+    assert.equal(sheet.getCell("B1").text, path);
+    assert.equal(row.getCell(1).hyperlink, `#'${sheet.name}'!A1`);
+    assert.equal(sheet.getCell("A1").hyperlink, `#'文件清单'!A${row.number}`);
+    assert.equal(sheet.rowCount, 6);
+    assert.equal(sheet.getCell("C6").text, "before");
+    assert.equal(sheet.getCell("E6").text, "after");
+    assert.ok(!sheet.getSheetValues().flat().includes("private line"));
   }
 });
 

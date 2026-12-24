@@ -41,6 +41,13 @@ function onlyDifferences(report) {
   });
 }
 
+// List-only rows never need source text, deferred bytecode or workbook data.
+export function overviewDetails(details) {
+  if (!details) return details;
+  const { rows, changes, sheets, sameText, classBytes, ...info } = details;
+  return info;
+}
+
 function textChanges(details) {
   const { sameText, classBytes, rows, ...info } = details;
   return {
@@ -58,6 +65,7 @@ export function exportSnapshot(
     format,
     layout,
     excludeEqual,
+    includeEqualSheets = false,
     changesOnly,
     reviewColumns,
     summaryRow,
@@ -73,6 +81,8 @@ export function exportSnapshot(
   report.changesOnly =
     report.scope !== "overview" &&
     (changesOnly || (format === "xlsx" && layout === "combined"));
+  const splitExcel = format === "xlsx" && layout === "per-file";
+  report.includeEqualSheets = splitExcel && !excludeEqual && includeEqualSheets;
   // Fingerprints for overwrite checks, archive steps and UI keys are not
   // used for rendering. Required binary hashes remain in details.
   report.items = report.items.map((item) => {
@@ -101,9 +111,11 @@ export function exportSnapshot(
       warnings,
       error,
       details:
-        report.changesOnly && details?.kind === "text"
-          ? textChanges(details)
-          : details,
+        splitExcel && !report.includeEqualSheets && status === "equal"
+          ? overviewDetails(details)
+          : report.changesOnly && details?.kind === "text"
+            ? textChanges(details)
+            : details,
     };
   });
   return report;

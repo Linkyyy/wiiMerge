@@ -94,7 +94,7 @@ test("linked HTML pages preserve duplicates, drafts and escaped characters acros
   assert.equal(await pages.detail(0), details[0]);
 });
 
-test("per-file layouts include deferred Java and text, binary and all three versions", async (t) => {
+test("per-file HTML keeps deferred content while Excel expands equal files only on request", async (t) => {
   const root = await temporary(t),
     paths = [];
   const pad = Object.fromEntries(
@@ -121,6 +121,7 @@ test("per-file layouts include deferred Java and text, binary and all three vers
   const target = path.join(root, "custom.html");
   const find = (name) => report.items.findIndex((item) => item.path === name);
   assert.ok(report.items[find("Price.class")].details.classBytes);
+  assert.equal(report.items[find("same.txt")].details.sameText, "shared text");
   await ws.exportReport(options, target);
   const pages = await readPages(target);
   assert.equal(pages.urls.length, report.items.length);
@@ -135,9 +136,44 @@ test("per-file layouts include deferred Java and text, binary and all three vers
   await ws.exportReport({ ...options, format: "xlsx" }, xlsx);
   const wb = new Workbook();
   await wb.xlsx.readFile(xlsx);
-  assert.equal(wb.worksheets.length, report.items.length + 2);
-  const classes = wb.worksheets.find((s) => s.name.endsWith("Price.class"));
-  assert.match(classes.getSheetValues().flat().join(" "), /return var1 \* 1;/);
+  const files = wb.getWorksheet("文件清单");
+  assert.equal(files.rowCount, report.items.length + 1);
+  assert.equal(wb.worksheets.length, 3);
+  for (const name of ["Price.class", "same.txt", "data.bin"]) {
+    const row = files.getRow(find(name) + 2);
+    assert.equal(row.getCell(1).value, name);
+    assert.equal(row.getCell(3).text, "一致");
+    assert.equal(row.getCell(files.columnCount).text, "");
+  }
+  const changed = files.getRow(find("change.txt") + 2);
+  const detail = wb.worksheets[2];
+  assert.equal(changed.getCell(1).hyperlink, `#'${detail.name}'!A1`);
+  assert.equal(
+    detail.getCell("A1").hyperlink,
+    `#'文件清单'!A${changed.number}`,
+  );
+  assert.match(
+    detail.getSheetValues().flat().join(" "),
+    /side-one.*side-two.*side-three/s,
+  );
+  await ws.exportReport(
+    { ...options, format: "xlsx", includeEqualSheets: true },
+    xlsx,
+  );
+  const all = new Workbook();
+  await all.xlsx.readFile(xlsx);
+  assert.equal(all.worksheets.length, report.items.length + 2);
+  const list = all.getWorksheet("文件清单");
+  const values = (name) => {
+    const row = list.getRow(find(name) + 2);
+    const sheet = all.getWorksheet(row.getCell(list.columnCount).text);
+    assert.equal(row.getCell(1).hyperlink, `#'${sheet.name}'!A1`);
+    assert.equal(sheet.getCell("A1").hyperlink, `#'文件清单'!A${row.number}`);
+    return sheet.getSheetValues().flat();
+  };
+  assert.match(values("Price.class").join(" "), /return var1 \* 1;/);
+  assert.equal(values("same.txt").filter((v) => v === "shared text").length, 3);
+  assert.match(values("data.bin").join(" "), /SHA-256/);
   assert.ok(report.items[find("Price.class")].details.classBytes);
 });
 

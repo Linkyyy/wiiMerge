@@ -135,16 +135,31 @@ function ExportForm({
     [scope, setScope] = useState("full"),
     [layout, setLayout] = useState("combined"),
     [excludeEqual, setExcludeEqual] = useState(false),
+    [equalSheets, setEqualSheets] = useState(false),
     [reviewColumns, setReviewColumns] = useState(false),
     [summaryRow, setSummaryRow] = useState(false),
     [lines, setLines] = useState("changes");
   const split = scope === "full" && layout === "per-file",
     excel = format === "xlsx",
+    includeEqualSheets = excel && split && !excludeEqual && equalSheets,
     changesRequired = excel && !split,
     single = scope === "file",
     count = single
       ? 1
       : report.summary.total - (excludeEqual ? report.summary.equal : 0);
+  function layoutHint() {
+    if (!excel)
+      return split
+        ? t("保存 .html 一览页，并在同级目录创建明细文件夹。分享时请一并发送。")
+        : t("所有内容保存到一个 HTML 网页，方便分享。");
+    if (!split) return t("按差分类别汇总到同一工作簿，适合大量文件。");
+    if (excludeEqual) return t("已选择「仅差异文件」，一致文件不会导出。");
+    if (!includeEqualSheets)
+      return t("一致文件不单独建表。点击文件清单中带链接的文件名查看明细。");
+    return lines === "changes"
+      ? t("要查看一致文件的文本或 Java 内容，请选择「包含一致行」。")
+      : t("点击文件清单中带链接的文件名查看明细。");
+  }
   const submit = (event) => {
     event.preventDefault();
     if (disabled || (single && !item)) return;
@@ -156,6 +171,7 @@ function ExportForm({
       {
         language,
         excludeEqual: !single && excludeEqual,
+        includeEqualSheets,
         changesOnly: changesRequired || lines === "changes",
         reviewColumns,
         summaryRow,
@@ -236,17 +252,21 @@ function ExportForm({
             value={layout}
             onChange={setLayout}
           >
-            <p>
-              {!split
-                ? excel
-                  ? t("按差分类别汇总到同一工作簿，适合大量文件。")
-                  : t("所有内容保存到一个 HTML 网页，方便分享。")
-                : excel
-                  ? t("从文件清单跳转到独立工作表。文件较多时，导出耗时更长。")
-                  : t(
-                      "保存 .html 一览页，并在同级目录创建明细文件夹。分享时请一并发送。",
-                    )}
-            </p>
+            {excel && split && (
+              <label className="export-filter">
+                <input
+                  type="checkbox"
+                  name="includeEqualSheets"
+                  aria-label={t("一致文件也单独建表")}
+                  aria-describedby="report-layout-hint"
+                  checked={includeEqualSheets}
+                  disabled={excludeEqual}
+                  onChange={(event) => setEqualSheets(event.target.checked)}
+                />
+                {t("一致文件也单独建表")}
+              </label>
+            )}
+            <p id="report-layout-hint">{layoutHint()}</p>
           </ChoiceGroup>
         )}
         {scope !== "overview" && (

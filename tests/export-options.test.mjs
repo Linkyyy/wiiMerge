@@ -8,7 +8,7 @@ import { createTaskRunner } from "../core/task-runner.mjs";
 import { Workspace } from "../core/workspace.mjs";
 import { BULK_ITEMS } from "../core/inputs.mjs";
 import { priceClass } from "./fixtures/price-class.mjs";
-import { temporary, zip } from "./helpers.mjs";
+import { temporary, workbook, zip } from "./helpers.mjs";
 
 const worker = new URL("../core/worker.mjs", import.meta.url);
 
@@ -20,6 +20,8 @@ test("filter draft statuses and trim unchanged content before transferring a sna
       "compact-same-text",
     ]),
   );
+  const stableBook = await workbook({ Data: [["unchanged"]] });
+  const stableArchive = await zip({ "member.txt": "omitted" });
   const paths = [];
   for (const side of ["before", "after"]) {
     const filename = path.join(root, side + ".zip");
@@ -28,6 +30,8 @@ test("filter draft statuses and trim unchanged content before transferring a sna
       await zip({
         ...pad,
         "equal/Price.class": priceClass(),
+        "equal/data.xlsx": stableBook,
+        "equal/archive.war": stableArchive,
         "draft/merge.txt": side,
         "src/changed.sql": "original-context\n" + side,
         "src/equal.txt": "same-sibling",
@@ -81,6 +85,30 @@ test("filter draft statuses and trim unchanged content before transferring a sna
   );
   assert.match(JSON.stringify(received), /removed-line/);
   assert.doesNotMatch(JSON.stringify(received), /merge.txt|Price.class/);
+
+  await ws.exportReport(
+    { id: report.id, format: "xlsx", layout: "per-file" },
+    path.join(root, "test.xlsx"),
+  );
+  assert.equal(received.summary.total, report.summary.total);
+  assert.equal(received.summary.equal, report.summary.equal + 1);
+  const exported = (name) => received.items.find((i) => i.path === name);
+  assert.equal(exported("draft/merge.txt").status, "equal");
+  for (const entry of received.items.filter((i) => i.status === "equal")) {
+    for (const field of ["rows", "sameText", "classBytes", "changes", "sheets"])
+      assert.equal(entry.details?.[field], undefined, entry.path + "." + field);
+  }
+  assert.equal(exported("equal/data.xlsx").details.totalChanges, 0);
+  assert.equal(
+    exported("equal/archive.war").details.md5,
+    item("equal/archive.war").details.md5,
+  );
+  assert.equal(
+    exported("src/changed.sql").details.rows[0].left,
+    "original-context",
+  );
+  assert.ok(item("equal/data.xlsx").details.sheets.length);
+  assert.ok(item("equal/Price.class").details.classBytes);
 
   await ws.exportReport({ ...options, changesOnly: false }, target);
   assert.ok(

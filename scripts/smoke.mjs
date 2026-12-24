@@ -30,6 +30,7 @@ async function exportReport(
     scope = "full",
     split = false,
     excludeEqual = false,
+    includeEqualSheets = false,
     context = false,
     reviewColumns = false,
     summaryRow = false,
@@ -63,12 +64,28 @@ async function exportReport(
     if (scope === "file") await expect(filter).toHaveCount(0);
     else await expect(choice("仅差异行")).toHaveCount(0);
   }
+  const equalSheets = dialog.getByRole("checkbox", {
+    name: "一致文件也单独建表",
+  });
+  await expect(equalSheets).toHaveCount(0);
   if (split) {
     await choice(
       format === "html" ? "每个文件一个网页" : "每个文件一个工作表",
     ).check();
     if (format === "html")
       await expect(dialog).toContainText("同级目录创建明细文件夹");
+    else {
+      await expect(equalSheets).not.toBeChecked();
+      await expect(dialog).toContainText("一致文件不单独建表");
+      if (includeEqualSheets) {
+        await equalSheets.check();
+        await filter.check();
+        await expect(equalSheets).toBeDisabled();
+        await expect(equalSheets).not.toBeChecked();
+        await filter.uncheck();
+        await expect(equalSheets).toBeChecked();
+      }
+    }
   }
   if (excludeEqual) await filter.check();
   if (context) await choice("包含一致行").check();
@@ -760,6 +777,11 @@ try {
   const targets = new Set();
   for (let row = 2; row <= files.rowCount; row++) {
     const link = files.getCell("A" + row).hyperlink;
+    if (files.getCell("C" + row).text === "一致") {
+      expect(link).toBeUndefined();
+      expect(files.getRow(row).getCell(files.columnCount).text).toBe("");
+      continue;
+    }
     const sheet = sheets.worksheets.find(
       (s) => link === "#'" + s.name + "'!A1",
     );
@@ -769,7 +791,26 @@ try {
     if (files.getCell("A" + row).text.endsWith("config.txt"))
       expect(sheet.getSheetValues().flat()).toContain("new-second");
   }
-  expect(targets.size).toBe(3);
+  expect(targets.size).toBe(1);
+  expect(sheets.worksheets.filter((s) => /^\d+ /.test(s.name))).toHaveLength(1);
+
+  const allSheetsPath = path.join(tmp, "all-sheets.xlsx");
+  await saveDialog(app, allSheetsPath);
+  await exportReport(page, "xlsx", {
+    split: true,
+    includeEqualSheets: true,
+    context: true,
+    reviewColumns: true,
+  });
+  await expect(page.getByRole("status")).toContainText("all-sheets.xlsx");
+  const allSheets = new ExcelJS.Workbook();
+  await allSheets.xlsx.readFile(allSheetsPath);
+  const details = allSheets.worksheets.filter((s) => /^\d+ /.test(s.name));
+  expect(details).toHaveLength(3);
+  const readme = details.find((s) => s.name.endsWith("README.txt"));
+  expect(readme.getSheetValues().flat()).toContain("normal");
+  expect(readme.getColumn("C").width).toBe(80);
+  expect(readme.getRow(1).height).toBe(18);
 
   const indexPath = path.join(tmp, "pages.html");
   await saveDialog(app, indexPath);

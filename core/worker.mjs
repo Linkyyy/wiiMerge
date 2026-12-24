@@ -75,7 +75,7 @@ async function exportReport({ report, format, pages, output }) {
   const needsSource =
     report.scope !== "overview" &&
     !report.changesOnly &&
-    (format === "html" || report.layout === "per-file") &&
+    (format === "html" || report.includeEqualSheets) &&
     items.some((item) => item.details?.classBytes);
   async function render(expand) {
     async function* entries() {

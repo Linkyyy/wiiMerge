@@ -166,6 +166,7 @@ try {
         scope: a.scope,
         layout: a.layout,
         excludeEqual: a.excludeEqual,
+        includeEqualSheets: a.includeEqualSheets,
         changesOnly: a.changesOnly,
         language: a.language,
         reviewColumns: a.reviewColumns,
@@ -332,6 +333,30 @@ try {
   await reportPage.getByRole("link", { name: "返回一览" }).click();
   await expect(reportPage.locator("#files tr:target")).toContainText(sql);
   await reportPage.close();
+  exportPath = path.join(tmp, "draft-with-equal.xlsx");
+  await diff
+    .getByRole("button", { name: "导出 Excel 报告", exact: true })
+    .click();
+  const sheetsDialog = diff.getByRole("dialog", { name: "导出设置" });
+  await sheetsDialog.getByRole("radio", { name: "每个文件一个工作表" }).check();
+  await sheetsDialog
+    .getByRole("checkbox", { name: "一致文件也单独建表" })
+    .check();
+  await sheetsDialog.getByRole("radio", { name: "包含一致行" }).check();
+  await sheetsDialog.getByRole("checkbox", { name: "添加确认列" }).check();
+  await sheetsDialog.screenshot({
+    path: path.join(root, "artifacts/excel-sheet-options.png"),
+  });
+  await sheetsDialog.getByRole("button", { name: "确认导出" }).click();
+  await expect(diff.getByRole("status")).toContainText("draft-with-equal.xlsx");
+  const draftBook = new ExcelJS.Workbook();
+  await draftBook.xlsx.readFile(exportPath);
+  expect(draftBook.worksheets.filter((s) => /^\d+ /.test(s.name))).toHaveLength(
+    3,
+  );
+  const draft = draftBook.worksheets.find((s) => s.name.endsWith("app.txt"));
+  expect(draft.getCell("C2").text).toBe(draft.getCell("E2").text);
+  expect(draft.getCell("C2").text).toMatch(/^(before|after)$/);
   const third = path.join(tmp, "third");
   const fourth = path.join(tmp, "fourth");
   await fs.mkdir(third);

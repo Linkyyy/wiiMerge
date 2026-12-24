@@ -33,6 +33,7 @@ contextBridge.exposeInMainWorld("wiiMerge", {
     layout = "combined",
     {
       excludeEqual = false,
+      includeEqualSheets = false,
       changesOnly = false,
       reviewColumns = false,
       summaryRow = false,
@@ -46,6 +47,7 @@ contextBridge.exposeInMainWorld("wiiMerge", {
       itemKey,
       layout,
       excludeEqual,
+      includeEqualSheets,
       changesOnly,
       reviewColumns,
       summaryRow,

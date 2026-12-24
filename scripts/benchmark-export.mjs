@@ -76,7 +76,7 @@ async function prepare(root, { count, java }) {
 
 // Read actual output with an independent XLSX reader or check the HTML
 // index and its linked pages. Include per-file page sizes in the total.
-async function verify(dir, filename, options, report, java) {
+async function verify(dir, filename, options, report, java, current) {
   const { format, layout, changesOnly, excludeEqual } = options;
   const split = layout === "per-file";
   const count = excludeEqual ? report.summary.changed : report.summary.total;
@@ -122,11 +122,21 @@ async function verify(dir, filename, options, report, java) {
     assert.equal(files.at(-1)[0], last);
     assert.equal(files[1][0] === first, !excludeEqual);
     if (split) {
-      for (const file of files.slice(1)) assert.ok(Sheets[file.at(-1)]);
-      assert.ok(rows(files.at(-1).at(-1)).flat().includes(changedValue));
+      const target = files[0].indexOf("工作表");
+      const changed = new Set(
+        report.items
+          .filter((item) => item.status !== "equal")
+          .map((item) => item.path),
+      );
+      for (const file of files.slice(1)) {
+        if (changed.has(file[0])) assert.ok(Sheets[file[target]]);
+        else if (current) assert.ok(!file[target]);
+      }
+      const detail = rows(files.at(-1)[target]).flat();
+      assert.ok(detail.includes(changedValue));
       assert.equal(
-        rows(files[1].at(-1)).flat().includes(context),
-        !changesOnly && !excludeEqual,
+        detail.includes("context-" + last.slice(0, 5)),
+        !changesOnly,
       );
     } else {
       const changed = rows("文本差异");
@@ -173,7 +183,14 @@ async function benchmark(root, test, snapshot, format) {
       const start = performance.now();
       await ws.exportReport(options, filename);
       const elapsed = Math.round(performance.now() - start);
-      const size = await verify(dir, filename, options, report, test.java);
+      const size = await verify(
+        dir,
+        filename,
+        options,
+        report,
+        test.java,
+        core === cores.at(-1),
+      );
       times.push(elapsed);
       console.log(label, core.dir, filter, elapsed, "ms", size, "KiB");
       await rm(dir, { recursive: true, force: true });

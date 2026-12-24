@@ -349,6 +349,7 @@ namespace WiiMerge {
             if (filename != null) result = await Post("/native/export-report", new {
               path = filename, format, layout, id = args["id"],
               excludeEqual = args.ContainsKey("excludeEqual") && (bool)args["excludeEqual"],
+              includeEqualSheets = args.ContainsKey("includeEqualSheets") && (bool)args["includeEqualSheets"],
               changesOnly = args.ContainsKey("changesOnly") && (bool)args["changesOnly"],
               reviewColumns = args.ContainsKey("reviewColumns") && (bool)args["reviewColumns"],
               language = args.ContainsKey("language") ? (string)args["language"] : Language,

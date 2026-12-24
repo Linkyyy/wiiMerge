@@ -13,7 +13,7 @@ import {
 } from "./archive.mjs";
 import { compareText, expandEqualText, textComparator } from "./text.mjs";
 import { DEFAULT_RULES } from "./defaults.mjs";
-import { exportSnapshot } from "./export-snapshot.mjs";
+import { exportSnapshot, overviewDetails } from "./export-snapshot.mjs";
 
 const hash = (b) => createHash("sha256").update(b).digest("hex");
 const inside = (root, file) => {
@@ -235,12 +235,10 @@ export class Workspace {
     }
 
     if (scope === "overview")
-      snapshot.items = snapshot.items.map((item) => {
-        if (!item.details) return item;
-        const { rows, changes, sameText, classBytes, ...details } =
-          item.details;
-        return { ...item, details };
-      });
+      snapshot.items = snapshot.items.map((item) => ({
+        ...item,
+        details: overviewDetails(item.details),
+      }));
     return snapshot;
   }
 
@@ -252,6 +250,7 @@ export class Workspace {
       itemKey,
       layout = "combined",
       excludeEqual = false,
+      includeEqualSheets = false,
       changesOnly = false,
       reviewColumns = false,
       summaryRow = false,
@@ -266,9 +265,13 @@ export class Workspace {
       throw new Error("按文件拆分仅适用于完整报告");
     if (
       (language !== undefined && !validLanguage(language)) ||
-      [excludeEqual, changesOnly, reviewColumns, summaryRow].some(
-        (option) => typeof option !== "boolean",
-      )
+      [
+        excludeEqual,
+        includeEqualSheets,
+        changesOnly,
+        reviewColumns,
+        summaryRow,
+      ].some((option) => typeof option !== "boolean")
     )
       throw new Error("无效的导出选项");
     if (scope === "file" && excludeEqual)
@@ -277,6 +280,7 @@ export class Workspace {
       format,
       layout,
       excludeEqual,
+      includeEqualSheets,
       changesOnly,
       reviewColumns,
       summaryRow,

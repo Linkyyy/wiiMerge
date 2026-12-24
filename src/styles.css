@@ -925,6 +925,10 @@ kbd {
   width: fit-content;
   margin-top: 12px;
 }
+.export-filter:has(:disabled) {
+  cursor: not-allowed;
+  color: #8792a6;
+}
 .export-review-options label {
   display: grid;
   grid-template-columns: auto 6.5em 1fr;

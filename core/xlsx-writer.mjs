@@ -153,7 +153,7 @@ class Worksheet {
   ) {
     this.contentWidth = widths.length;
     this.reviewColumns = reviewColumns;
-    if (reviewColumns) widths = [...widths, 16, 18, 38];
+    if (reviewColumns) widths = [...widths, 12, 13, 24];
     this.name = name;
     this.strings = strings;
     this.columns = widths.map((_, i) => columnName(i + 1));

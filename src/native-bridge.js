@@ -119,6 +119,7 @@ if (!window.wiiMerge && window.chrome?.webview) {
       layout = "combined",
       {
         excludeEqual = false,
+        includeEqualSheets = false,
         changesOnly = false,
         reviewColumns = false,
         summaryRow = false,
@@ -132,6 +133,7 @@ if (!window.wiiMerge && window.chrome?.webview) {
         itemKey,
         layout,
         excludeEqual,
+        includeEqualSheets,
         changesOnly,
         reviewColumns,
         summaryRow,

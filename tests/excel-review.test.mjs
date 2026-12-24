@@ -11,6 +11,13 @@ import { temporary, zip } from "./helpers.mjs";
 const reviewHeaders = ["確認者", "確認結果", "確認コメント"];
 const both = { summaryRow: true, reviewColumns: true };
 
+function checkReviewWidths(sheet) {
+  assert.deepEqual(
+    sheet.columns.slice(-3).map((column) => column.width),
+    [12, 13, 24],
+  );
+}
+
 async function exportWorkbook(t, options) {
   const root = await temporary(t);
   const paths = [];
@@ -18,7 +25,7 @@ async function exportWorkbook(t, options) {
     const file = path.join(root, side + ".zip");
     await fs.writeFile(
       file,
-      await zip({ "diff.txt": side, "same.txt": "unchanged" }),
+      await zip({ "z-diff.txt": side, "same.txt": "unchanged" }),
     );
     paths.push(file);
   }
@@ -42,13 +49,15 @@ function checkList(book, { summaryRow, reviewColumns }) {
   if (summaryRow) assert.match(files.getCell("A1").text, /^统计/);
   const headers = files.getRow(header).values;
   assert.deepEqual(headers.slice(1, 4), ["文件名", "文件夹路径", "状态"]);
-  if (reviewColumns) assert.deepEqual(headers.slice(-3), reviewHeaders);
-  else for (const name of reviewHeaders) assert.ok(!headers.includes(name));
+  if (reviewColumns) {
+    assert.deepEqual(headers.slice(-3), reviewHeaders);
+    checkReviewWidths(files);
+  } else for (const name of reviewHeaders) assert.ok(!headers.includes(name));
   const last = files.getColumn(headers.length - 1).letter;
   assert.equal(files.autoFilter, `A${header}:${last}${header + 2}`);
   assert.equal(files.rowCount, header + 2);
   const rows = files.getRows(header + 1, 2);
-  const diff = rows.find((row) => row.getCell(1).text === "diff.txt");
+  const diff = rows.find((row) => row.getCell(1).text === "z-diff.txt");
   const same = rows.find((row) => row.getCell(1).text === "same.txt");
   assert.equal(diff.getCell(2).text, "");
   assert.equal(diff.getCell(3).text, "有差异");
@@ -74,25 +83,36 @@ for (const [label, options] of [
     const link = diff.getCell(headers.indexOf("查看明细")).hyperlink;
     assert.match(link, /^#'文本差异'!A\d+$/);
     const target = book.getWorksheet("文本差异").getCell(link.split("!")[1]);
-    assert.equal(target.text, "diff.txt");
+    assert.equal(target.text, "z-diff.txt");
     const values = target.worksheet.getRow(target.row).values;
     assert.ok(values.includes("before") && values.includes("after"));
+    const cells = book.getWorksheet("Excel差异");
+    for (const column of ["D", "F"])
+      assert.equal(target.worksheet.getColumn(column).width, 52);
+    for (const column of ["G", "I"])
+      assert.equal(cells.getColumn(column).width, 52);
+    if (options.reviewColumns) checkReviewWidths(target.worksheet);
   });
 }
 
-test("per-file Excel opens each detail at A1 and returns to its shifted file row", async (t) => {
+test("per-file Excel skips the equal tab and returns to the correct list row after summary and equal rows", async (t) => {
   const book = await exportWorkbook(t, { layout: "per-file", ...both });
   const { headers, diff, same } = checkList(book, both);
-  for (const row of [diff, same]) {
-    const sheet = book.getWorksheet(
-      row.getCell(headers.indexOf("工作表")).text,
-    );
-    assert.equal(row.getCell(1).hyperlink, `#'${sheet.name}'!A1`);
-    assert.equal(sheet.getCell("A2").hyperlink, `#'文件清单'!A${row.number}`);
-    const values = sheet.getSheetValues().flat();
-    assert.ok(values.includes(row.getCell(1).text));
-    assert.ok(values.includes(row === diff ? "after" : "unchanged"));
-  }
+  const sheetColumn = headers.indexOf("工作表");
+  assert.equal(book.worksheets.length, 3);
+  assert.match(
+    book.getWorksheet("文件清单").getCell("A1").text,
+    /共 2 项.*有差异 1.*一致 1/,
+  );
+  assert.equal(same.getCell(1).value, "same.txt");
+  assert.equal(same.getCell(1).hyperlink, undefined);
+  assert.equal(same.getCell(sheetColumn).text, "");
+  const sheet = book.getWorksheet(diff.getCell(sheetColumn).text);
+  assert.equal(diff.getCell(1).hyperlink, `#'${sheet.name}'!A1`);
+  assert.equal(diff.number, 4);
+  assert.equal(sheet.getCell("A2").hyperlink, "#'文件清单'!A4");
+  const values = sheet.getSheetValues().flat();
+  assert.ok(values.includes("z-diff.txt") && values.includes("after"));
 });
 
 test("overview Excel retains summary and review columns without detail links", async (t) => {
@@ -104,7 +124,7 @@ test("overview Excel retains summary and review columns without detail links", a
     assert.equal(row.getCell(1).hyperlink, undefined);
 });
 
-test("Excel review options reject non-boolean values before writing", async (t) => {
+test("Excel export options reject non-boolean values before writing", async (t) => {
   const root = await temporary(t);
   const ws = new Workspace(
     ({ output }) => fs.writeFile(output, "unexpected export"),
@@ -114,7 +134,11 @@ test("Excel review options reject non-boolean values before writing", async (t) 
   const { id } = ws.add(await compare(input), input);
   const file = path.join(root, "existing.xlsx");
   await fs.writeFile(file, "original");
-  for (const options of [{ reviewColumns: "false" }, { summaryRow: 1 }]) {
+  for (const options of [
+    { reviewColumns: "false" },
+    { summaryRow: 1 },
+    { includeEqualSheets: "false" },
+  ]) {
     await assert.rejects(
       ws.exportReport({ id, format: "xlsx", ...options }, file),
       /导出选项/,
@@ -154,7 +178,10 @@ test("Japanese sheets use white content, highlighted changes and real line numbe
   );
   assert.equal(detail.getCell("A2").hyperlink, "#'ファイル一覧'!A3");
   assert.equal(detail.getCell("C2").text, "左側のテキスト");
+  assert.equal(detail.getRow(1).height, 24);
+  assert.equal(detail.getRow(2).height, 18);
   assert.deepEqual(detail.getRow(2).values.slice(-3), reviewHeaders);
+  checkReviewWidths(detail);
   assert.equal(detail.autoFilter, "A2:H8");
   assert.equal(detail.views[0].ySplit, 2);
   assert.equal(detail.getCell("C3").value, "文件");
@@ -203,6 +230,8 @@ test("Excel Java notice follows the selected language without becoming a counted
     );
     assert.equal(sheet.getCell("B4").value, 1);
     assert.equal(sheet.getCell("C4").value, "package a;");
+    for (const column of ["C", "E"])
+      assert.equal(sheet.getColumn(column).width, 80);
     assert.equal(sheet.getCell("D5").value, 2);
   }
 });
