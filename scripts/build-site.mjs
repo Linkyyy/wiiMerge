@@ -15,8 +15,13 @@ if (release.version !== pkg.version)
     "Update website/release.json to the desktop release before building the website.",
   );
 if (
-  !new URL(release.downloadUrl).href.startsWith(
-    "https://github.com/Linkyyy/wiiMerge/actions/runs/",
+  release.repository !== "https://github.com/Linkyyy/wiiMerge" ||
+  release.liteArtifactId === release.compatArtifactId ||
+  ![release.liteArtifactId, release.compatArtifactId].every(
+    (id) => Number.isSafeInteger(id) && id > 0,
+  ) ||
+  !/^https:\/\/github\.com\/Linkyyy\/wiiMerge\/actions\/runs\/\d+#artifacts$/.test(
+    release.downloadUrl,
   )
 )
   throw new Error("Website downloads must point to a verified project build.");
@@ -32,10 +37,13 @@ for (const name of await fs.readdir(path.join(source, "assets"))) {
   replacements.set(`assets/${name}`, destination);
   await fs.writeFile(path.join(output, destination), bytes);
 }
+const artifactBase = release.downloadUrl.replace(/#artifacts$/, "/artifacts/");
 const values = {
   VERSION: release.version,
   REPOSITORY: release.repository,
   DOWNLOAD_URL: release.downloadUrl,
+  LITE_URL: artifactBase + release.liteArtifactId,
+  COMPAT_URL: artifactBase + release.compatArtifactId,
   LITE_SIZE: release.liteSize,
   COMPAT_SIZE: release.compatSize,
 };

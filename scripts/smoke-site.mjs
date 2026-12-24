@@ -19,6 +19,7 @@ const contentTypes = {
   ".png": "image/png",
   ".txt": "text/plain; charset=utf-8",
   ".xml": "application/xml",
+  ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 };
 const server = http.createServer(async (req, res) => {
   try {
@@ -101,6 +102,22 @@ try {
   await expect(page.locator('.demo-line[data-line="2"]')).toHaveClass(
     /is-selected/,
   );
+  const nav = page.getByRole("group", { name: "示例行导航" });
+  await nav.getByRole("button", { name: "跳转到第 4 行" }).press("Enter");
+  await expect(page.locator('.demo-line[data-line="3"]')).toHaveClass(
+    /is-selected/,
+  );
+  const box = await nav.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + 10);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height - 10, {
+    steps: 8,
+  });
+  await page.mouse.up();
+  await expect(page.locator('.demo-line[data-line="7"]')).toHaveClass(
+    /is-selected/,
+  );
+  await page.getByRole("button", { name: "重置合并示例" }).click();
   await page.getByRole("tab", { name: "文本与合并", exact: true }).click();
   await expect(page.locator("#workspace-image")).toHaveAttribute(
     "src",
@@ -138,6 +155,26 @@ try {
     await preview.evaluate((image) => image.decode());
     await expect(page.locator("#workspace-caption")).not.toBeEmpty();
   }
+  await page.locator('[data-screen="options"]').click();
+  await expect(preview).toHaveAttribute(
+    "src",
+    /excel-sheet-options\.[a-f0-9]{12}\.png$/,
+  );
+  await preview.evaluate((image) => image.decode());
+  const demo = page.locator("#download-example");
+  await expect(demo).toHaveAttribute(
+    "href",
+    /^assets\/wiiMerge-example\.[a-f0-9]{12}\.xlsx$/,
+  );
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    demo.click(),
+  ]);
+  assert.equal(download.suggestedFilename(), "wiiMerge-example.xlsx");
+  assert.deepEqual(
+    await fs.readFile(await download.path()),
+    await fs.readFile(path.join(root, "website/assets/wiiMerge-example.xlsx")),
+  );
   await page.getByRole("tab", { name: "文件夹与归档", exact: true }).click();
   await page.locator("#copy-package").click();
   await expect(page.locator("#copy-status")).toHaveText("包名已复制");
@@ -151,8 +188,20 @@ try {
     release.compatSize,
   );
   await expect(page.locator(".download-link")).toHaveCount(2);
-  for (const link of await page.locator(".download-link").all())
-    await expect(link).toHaveAttribute("href", release.downloadUrl);
+  const runUrl = new URL(release.downloadUrl);
+  runUrl.hash = "";
+  for (const [card, id] of [
+    [".recommended", release.liteArtifactId],
+    [".compatibility", release.compatArtifactId],
+  ])
+    await expect(page.locator(card + " .download-link")).toHaveAttribute(
+      "href",
+      runUrl.href + "/artifacts/" + id,
+    );
+  await expect(page.locator(".download-help a")).toHaveAttribute(
+    "href",
+    release.downloadUrl,
+  );
   await page
     .locator("summary")
     .filter({ hasText: "Excel 比较需要安装 Office 吗？" })
@@ -191,6 +240,11 @@ try {
       )
       .toBe(true);
   }
+  await page.locator('[data-screen="options"]').click();
+  await page.locator("#open-screenshot").click();
+  await expect(page.locator("#dialog-image")).toBeVisible();
+  await page.locator("#close-screenshot").click();
+  await page.evaluate(() => window.scrollTo(0, 0));
   await page.getByRole("button", { name: "展开导航菜单", exact: true }).click();
   await expect(page.locator(".main-nav")).toBeVisible();
   await page
@@ -210,7 +264,7 @@ try {
   assert.deepEqual(await page.evaluate(() => window.sitePolicyViolations), []);
   assert.deepEqual(errors, []);
   console.log(
-    "PASS: desktop/mobile layout, merge example, screenshot tabs and lightbox, menu, clipboard, download links, anchors, CSP and all assets",
+    "PASS: desktop/mobile layout, merge example, screenshot tabs and lightbox, Excel demo download, menu, clipboard, download links, anchors, CSP and all assets",
   );
 } finally {
   await browser?.close();

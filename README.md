@@ -4,6 +4,8 @@ Windows 优先的本地桌面差异比较工具，使用 React 界面和共享 N
 
 ## 使用
 
+[0.7.1 Windows 精简版和兼容版下载](https://github.com/Linkyyy/wiiMerge/actions/runs/51518729870#artifacts)
+
 Windows 10 / 11 x64：在 [GitHub Actions 构建页面](https://github.com/Linkyyy/wiiMerge/actions/workflows/ci.yml) 打开成功的构建记录，从 **Artifacts → wiiMerge-WebView2-Windows-x64** 下载精简版 ZIP（需要登录 GitHub）。**解压整个 ZIP 后运行 `wiiMerge.exe`**，请勿只复制启动器。无需另装 Node.js 或 Office。这是未签名的开发版便携程序。
 
 精简版依赖系统的 **Microsoft Edge WebView2 Runtime 和 .NET Framework 4.8**，Windows 11 通常自带；缺少 WebView2 时程序会提示微软官方安装地址。它仍然自带比较引擎，正常比较不需要联网。旧版 Electron 的规则配置继续可用。
@@ -140,7 +142,7 @@ ZIP / WAR / JAR 允许同一条路径在归档中出现多次，例如 `WEB-INF/
 
 ## 官网
 
-中文官网源码位于 `website/`，包含功能介绍、真实界面预览、合并演示、下载指引和 FAQ。运行 `npm run build:site` 构建静态网站，`npm run preview:site` 预览；`vercel.json` 已准备好从仓库根目录部署。发布配置与浏览器验证见 [官网说明](docs/website.md)。
+中文官网源码位于 `website/`，包含交互式合并演示、9 组界面预览、可下载的 Excel 示例报告、Windows 下载入口和常见问题。运行 `npm run build:site` 构建静态网站，再运行 `npm run preview:site` 预览。Vercel 从仓库根目录读取 `vercel.json`。发布配置与浏览器验证见 [官网说明](docs/website.md)。
 
 ## 开发
 

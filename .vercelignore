@@ -1,0 +1,12 @@
+.cache/
+.desktop-build/
+.native-build/
+artifacts/
+dist/
+native/bin/
+native/obj/
+node_modules/
+release/
+website/dist/
+*.log
+.env*

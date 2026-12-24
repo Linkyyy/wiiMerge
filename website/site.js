@@ -31,7 +31,7 @@ window.matchMedia("(min-width:681px)").addEventListener("change", (event) => {
 const before = [
   "app:",
   "  name: wiiMerge",
-  "  version: 0.6.0",
+  "  version: 0.7.0",
   "compare:",
   "  type: text",
   "  trim: false",
@@ -91,9 +91,14 @@ function drawDemo(message) {
   document.querySelectorAll("[data-merge]").forEach((button) => {
     button.disabled = differences === 0;
   });
-  document.querySelectorAll("[data-jump]").forEach((button) => {
-    const index = Number(button.dataset.jump);
-    button.hidden = left[index] === right[index];
+  markers.forEach((marker, index) => {
+    const changed = left[index] !== right[index];
+    marker.classList.toggle("has-change", changed);
+    marker.setAttribute(
+      "aria-label",
+      (changed && jumpNames[index]) || `跳转到第 ${index + 1} 行`,
+    );
+    marker.setAttribute("aria-pressed", String(index === selected));
   });
 }
 document.querySelectorAll("[data-merge]").forEach((button) =>
@@ -113,12 +118,36 @@ $(".demo-reset").addEventListener("click", () => {
   selected = -1;
   drawDemo();
 });
-document.querySelectorAll("[data-jump]").forEach((button) =>
-  button.addEventListener("click", () => {
-    selected = Number(button.dataset.jump);
-    drawDemo();
-  }),
-);
+const minimap = $(".demo-minimap");
+const jumpNames = {
+  2: "跳转到版本差异",
+  4: "跳转到文件类型差异",
+  5: "跳转到空白规则差异",
+};
+function selectLine(index) {
+  if (index === selected) return;
+  selected = index;
+  drawDemo();
+}
+const markers = before.map((_, index) => {
+  const marker = document.createElement("button");
+  marker.addEventListener("click", () => selectLine(index));
+  minimap.append(marker);
+  return marker;
+});
+minimap.addEventListener("pointerdown", (event) => {
+  if (event.button !== 0) return;
+  minimap.setPointerCapture(event.pointerId);
+  jumpAtPointer(event);
+});
+minimap.addEventListener("pointermove", (event) => {
+  if (minimap.hasPointerCapture(event.pointerId)) jumpAtPointer(event);
+});
+function jumpAtPointer(event) {
+  const { top, height } = minimap.getBoundingClientRect();
+  const index = Math.floor(((event.clientY - top) / height) * markers.length);
+  selectLine(Math.max(0, Math.min(markers.length - 1, index)));
+}
 drawDemo();
 
 const screens = {
@@ -172,11 +201,19 @@ const screens = {
   },
   workbook: {
     src: "assets/report-excel.png",
-    width: 1550,
-    height: 321,
-    alt: "日语 Excel 差分明细，首行标明修改、新增和删除数量，右侧为三列确认栏",
+    width: 1540,
+    height: 285,
+    alt: "Excel 明细表并排显示两版 SQL 和原始行号，右侧是确认人、结果和意见，文件信息位于正文下方",
     caption:
-      "Excel 工作表首行汇总变化，黄色标出差异。点击左上角的链接可返回文件清单。",
+      "两版 SQL 有三处变化。黄色标出差异，灰色表示该侧缺少这一行。点击左上角的链接可返回文件清单。",
+  },
+  options: {
+    src: "assets/excel-sheet-options.png",
+    width: 550,
+    height: 668,
+    alt: "Excel 导出设置选中每个文件一个工作表，并勾选一致文件也单独建表、包含一致行和添加确认列",
+    caption:
+      "勾选「一致文件也单独建表」为一致文件生成工作表。选择「包含一致行」可查看一致的文本或 Java 代码。",
   },
   ja: {
     src: "assets/workspace-ja.png",
@@ -234,6 +271,7 @@ $("#open-screenshot").addEventListener("click", () => {
   image.width = source.width;
   image.height = source.height;
   const tab = $(".workspace-tabs [aria-selected=true]");
+  dialog.dataset.previewType = tab.dataset.screen;
   $("#screenshot-dialog-title").textContent =
     "wiiMerge · " + tab.textContent.trim().replace(/\s+/g, " ");
   dialog.showModal();

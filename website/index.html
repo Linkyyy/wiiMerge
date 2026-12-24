@@ -62,7 +62,7 @@
         <div class="hero-copy">
           <a class="release-pill" href="#release-notes"
             ><span class="live-dot"></span>v{{VERSION}} 版本更新
-            <span class="pill-divider"></span>Java 反编译和报告审核<svg
+            <span class="pill-divider"></span>Excel 分表和明细排版<svg
               class="icon"
             >
               <use href="assets/icons.svg#arrow" /></svg
@@ -104,7 +104,7 @@
         <div class="hero-visual">
           <div class="visual-halo" aria-hidden="true"></div>
           <div class="floating-label">
-            <span class="green-dot"></span>点击左侧色块，定位差异
+            <span class="green-dot"></span>点击或拖动左侧导航，定位任意行
           </div>
           <div class="merge-demo" aria-label="文本合并交互示例">
             <div class="demo-topbar">
@@ -123,24 +123,11 @@
               ><span><i>B</i> 右侧 · 更新版本</span>
             </div>
             <div class="demo-content">
-              <div class="demo-minimap" aria-label="示例差异导航">
-                <button
-                  class="demo-marker marker-one"
-                  data-jump="2"
-                  aria-label="跳转到版本差异"
-                ></button
-                ><button
-                  class="demo-marker marker-two"
-                  data-jump="4"
-                  aria-label="跳转到文件类型差异"
-                ></button
-                ><button
-                  class="demo-marker marker-three"
-                  data-jump="5"
-                  aria-label="跳转到空白规则差异"
-                ></button
-                ><span class="demo-viewport"></span>
-              </div>
+              <div
+                class="demo-minimap"
+                role="group"
+                aria-label="示例行导航"
+              ></div>
               <div id="demo-lines" class="demo-lines"></div>
             </div>
             <div class="demo-toolbar">
@@ -313,7 +300,8 @@
             </div>
             <h3>用 HTML 或 Excel 逐项审核</h3>
             <p>
-              文件清单将「文件名」和「文件夹路径」分列展示。可在首行显示统计，并添加确认人、确认结果和意见三列。
+              文件清单分列显示文件名和文件夹路径。两种报告都可添加统计和确认列。Excel
+              按文件分表时，可选择是否为一致文件建表。
             </p>
             <div class="report-illustration">
               <a
@@ -333,8 +321,24 @@
                 class="report-file excel-file"
               >
                 <svg class="icon"><use href="assets/icons.svg#grid" /></svg>
-                <span>Excel<small>清单链接 · 分表核对</small></span>
+                <span>Excel<small>并排核对 · 差异高亮</small></span>
                 <svg class="icon" aria-hidden="true">
+                  <use href="assets/icons.svg#arrow-up-right" />
+                </svg>
+              </a>
+            </div>
+            <div class="report-actions">
+              <a
+                id="download-example"
+                class="text-link"
+                href="assets/wiiMerge-example.xlsx"
+                download="wiiMerge-example.xlsx"
+                ><svg class="icon" aria-hidden="true">
+                  <use href="assets/icons.svg#download" /></svg
+                >下载 Excel 示例报告</a
+              >
+              <a class="text-link" href="#workspace" data-preview="options"
+                >查看分表设置<svg class="icon" aria-hidden="true">
                   <use href="assets/icons.svg#arrow-up-right" />
                 </svg>
               </a>
@@ -440,6 +444,17 @@
             </button>
             <button
               role="tab"
+              id="tab-ja"
+              aria-controls="workspace-panel"
+              aria-selected="false"
+              tabindex="-1"
+              data-screen="ja"
+            >
+              <svg class="icon"><use href="assets/icons.svg#language" /></svg
+              >日语界面
+            </button>
+            <button
+              role="tab"
               id="tab-html"
               aria-controls="workspace-panel"
               aria-selected="false"
@@ -462,14 +477,14 @@
             </button>
             <button
               role="tab"
-              id="tab-ja"
+              id="tab-options"
               aria-controls="workspace-panel"
               aria-selected="false"
               tabindex="-1"
-              data-screen="ja"
+              data-screen="options"
             >
-              <svg class="icon"><use href="assets/icons.svg#language" /></svg
-              >日语界面
+              <svg class="icon"><use href="assets/icons.svg#sliders" /></svg
+              >分表设置
             </button>
           </div>
           <figure
@@ -602,15 +617,15 @@
               </ul>
               <a
                 class="button button-primary download-link"
-                href="{{DOWNLOAD_URL}}"
+                href="{{LITE_URL}}"
                 target="_blank"
                 rel="noopener noreferrer"
                 ><svg class="icon"><use href="assets/icons.svg#windows" /></svg
-                >前往 GitHub 下载<svg class="icon trailing">
+                >下载精简版 ZIP<svg class="icon trailing">
                   <use href="assets/icons.svg#download" /></svg
               ></a>
               <p class="download-note">
-                需要登录 GitHub · 在 Artifacts 中选择精简包
+                需要登录 GitHub · 解压后运行 wiiMerge.exe
               </p>
               <div class="artifact-copy">
                 <code>wiiMerge-WebView2-Windows-x64</code
@@ -642,29 +657,32 @@
               </div>
               <a
                 class="button button-outline download-link"
-                href="{{DOWNLOAD_URL}}"
+                href="{{COMPAT_URL}}"
                 target="_blank"
                 rel="noopener noreferrer"
-                >下载兼容版<svg class="icon">
+                >下载兼容版 ZIP<svg class="icon">
                   <use href="assets/icons.svg#arrow-up-right" /></svg
               ></a>
               <p class="download-note">
-                需要登录 GitHub · 选择 wiiMerge-Windows-x64
+                需要登录 GitHub · wiiMerge-Windows-x64
               </p>
             </article>
           </div>
           <div class="download-help">
             <span>第一次下载？</span>
             <ol>
-              <li>登录 GitHub 并打开下载页面</li>
-              <li>在 Artifacts 选择对应 ZIP 包</li>
-              <li>完整解压后运行相应版本的 .exe</li>
+              <li>先登录 GitHub</li>
+              <li>点击对应版本的下载按钮</li>
+              <li>完整解压后运行 .exe</li>
             </ol>
+            <a href="{{DOWNLOAD_URL}}" target="_blank" rel="noopener noreferrer"
+              >未开始下载？查看本次构建的全部文件 ↗</a
+            >
           </div>
           <div id="release-notes" class="release-notes">
-            <b>v{{VERSION}} 本次更新</b><span>Java Class 反编译</span
-            ><span>WAR 分层校验</span><span>HTML 差分导航</span
-            ><span>报告统计与确认列</span><span>日语与简体中文</span
+            <b>v{{VERSION}} 本次更新</b><span>一致文件可选分表</span
+            ><span>Excel 明细列加宽</span><span>差异标黄，缺失标灰</span
+            ><span>长路径自动换行</span
             ><a
               href="{{REPOSITORY}}/commits/main"
               target="_blank"
@@ -746,9 +764,17 @@
             <summary>怎样只导出改动，或保留上下文？<span>+</span></summary>
             <p>
               默认保留文件清单，文本和 Java
-              只列差异行。勾选「仅差异文件」可跳过一致文件。需要上下文时，选择
-              HTML 或 Excel
-              的「每个文件一个工作表」，再选「包含一致行」。搜索和分页不影响导出范围。
+              只列差异行。勾选「仅差异文件」可跳过一致文件。如需上下文，请选择
+              HTML 报告，或在 Excel
+              中选择「每个文件一个工作表」，再勾选「包含一致行」。搜索和分页不影响导出范围。
+            </p>
+          </details>
+          <details>
+            <summary>Excel 报告能为一致文件单独建表吗？<span>+</span></summary>
+            <p>
+              可以。导出 Excel
+              时选择「一览和明细」和「每个文件一个工作表」。默认只在清单和统计中保留一致文件。要单独建表，请取消「仅差异文件」，再勾选「一致文件也单独建表」。如需查看一致的文本或
+              Java 代码，请同时选择「包含一致行」。
             </p>
           </details>
           <details>
@@ -784,8 +810,15 @@
             <summary>为什么下载需要登录 GitHub？<span>+</span></summary>
             <p>
               当前安装包存放在 GitHub Actions 的 Artifacts，需要登录 GitHub
-              后下载。构建产物有保留期限；如果旧版下载已过期，可从仓库的 Actions
-              页面查找较新的成功构建。程序是未签名的便携开发版。
+              后下载。如果下载链接已过期，请在
+              <a
+                href="{{REPOSITORY}}/actions/workflows/ci.yml?query=branch%3Amain+is%3Asuccess"
+                target="_blank"
+                rel="noopener noreferrer"
+                >GitHub Actions</a
+              >
+              打开最近一次成功的构建，选择对应的 ZIP
+              包。程序是未签名的便携开发版。
             </p>
           </details>
         </div>
